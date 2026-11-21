@@ -43,6 +43,12 @@ Example (format only, not a real row):
 - The 2 Hz file is reduced to 1 Hz by keeping the rows with an even index inside each profile.
 - If the broker is unreachable, the simulator keeps retrying the same message (0.5 s, 1 s, 2 s, 4 s, then every 5 s) for up to `sim.reconnect_max_wait_ms` (default 60 s), then exits. Nothing is skipped and the order is kept, so `sampleIndex` has no gaps.
 
+## Receivers
+
+- **Detection service** (`detection-alert`): reads `machineId`, `sensorType`, `airTemperature`, `processTemperature`, `rotationalSpeed`, `torque` and `toolWear`; the other fields are ignored.
+- **Forecast service** (`training/`, Part B): subscribes to `sensors/+/telemetry` and accepts these field names as aliases of its own (`processTemperature` for `statorWinding`, `coolantC` for `coolant`, `airTemperature` for `ambient`, `rotationalSpeed` for `motorSpeed`, plus `torque`, `iD`, `iQ`, `uD`, `uQ`). It needs `profileId`, `sampleIndex` and `timestampMs` too. It keeps a history of the latest 61 readings and clears it when the profile or index is not continuous, or when two timestamps are not 1000 ms apart (tolerance 250 ms). Checked by replaying 30 simulator messages through a real broker and parsing them with its `ForecastTelemetry`: all parsed, timestamp gaps were 1001 to 1006 ms and `sampleIndex` rose by 2 each time. The full forecast service was not run.
+- **Dashboard** (Part D, Node-RED): its parse step reads `machineId` and `processTemperature` from this JSON (according to `INTEGRATION-CHANGES.txt`; not re-checked here).
+
 ## Train / validation / test split
 
 `config/profile_split.csv` assigns each of the 69 profiles to `train` (48), `validation` (10) or `test` (11). The split is by whole profile, never by random rows, and the whole team uses this one file. A unit test (`ProfileSplitTest`) checks its size and that the default demo profile is not a test profile.
