@@ -2,7 +2,7 @@
 
 Scope: the MQTT-based monitoring stack in this repository (simulator → Mosquitto → detection-alert → event store / Node-RED dashboard).
 Approach: NIST SP 800-82 Rev. 3 treats an OT system as zones and conduits and selects safeguards from the SP 800-53 OT overlay. Threats are grouped with STRIDE, and likelihood and impact are rated Low/Medium/High in the style of SP 800-30.
-Everything below comes from files in the repo as of branch `part-d/final-polish`. Runtime checks that need Docker are listed in §6 but were **not run** for this document, because Docker is not installed on the authoring machine.
+Everything below comes from files in the repo as of branch `part-d/final-polish`. Docker is not installed on the authoring machine, so the compose stack was **not run**. The broker controls were checked live on 2026-11-28 against a native Mosquitto 2.1.2 broker using the shipped TLS config, ACL and password file; results are in §6 and in [part-d-qa-test-cases.md](part-d-qa-test-cases.md) (D-N-08, D-N-15 to D-N-22).
 
 ## 1. System overview and trust boundaries
 
@@ -101,7 +101,7 @@ L/I = likelihood / impact (L, M, H). "Impl." = whether the control is implemente
 Each item was checked against the file named.
 
 1. **Plaintext 1883 still open.** It's published to the host in `docker-compose.yml`. The TLS override adds 8883 but keeps 1883 (`docker-compose.tls.yml`). The simulator, detection-alert and Node-RED (`usetls: false` in `flows.json`) all use `tcp://mosquitto:1883`.
-2. **Default passwords in Git.** `sim_pass_2024`, `detect_pass_2024`, `evt_pass_2024` and `dash_pass_2024` appear in `config/generate-passwords.sh`. They're repeated in `docker-compose.yml` (simulator env), `detection-alert/src/main/resources/application.yaml`, `dashboard/flows_cred.json` and inline in `dashboard/flows.json`. `credentialSecret: false` in `dashboard/settings.js` keeps the Node-RED credential file unencrypted. Only the hashed `config/pwfile` is ignored.
+2. **Default passwords in Git.** `sim_pass_2024`, `detect_pass_2024`, `evt_pass_2024`, `dash_pass_2024` and `forecast_pass_2024` appear in `config/generate-passwords.sh`. They're repeated in `docker-compose.yml` (simulator env), `detection-alert/src/main/resources/application.yaml`, `dashboard/flows_cred.json` and inline in `dashboard/flows.json`. `credentialSecret: false` in `dashboard/settings.js` keeps the Node-RED credential file unencrypted. Only the hashed `config/pwfile` is ignored.
 3. **Self-signed CA, server-side TLS only.** `require_certificate false` means no client certificates. There's no CRL/OCSP and no pinning beyond trusting `ca.crt`. The CA private key is generated next to the server key in `config/certs/`, and certs expire after 365 days with no rotation process.
 4. **Dashboard has no authentication.** `dashboard/settings.js` sets neither `adminAuth` nor `httpNodeAuth`, and there's no HTTPS. The flow editor, admin API and `/ui` are all open on :1880. The `:ro` mounts stop edits from persisting to disk but not from running in memory; this hasn't been verified at runtime.
 5. **Synthetic data in the HMI (mitigated).** Two inject/function pairs in `dashboard/flows.json` can generate random telemetry and alerts every 0.5 s / 5 s, shown under the "LIVE" badge next to real data (T8). The inject nodes are now disabled by default (`"d": true`); they can still be re-enabled for a demo (see README) or by anyone with editor access (gap 4).
@@ -110,7 +110,7 @@ Each item was checked against the file named.
 8. **SQLite not encrypted.** Neither `events.db` nor `detection-alert.db` is encrypted, and `*.db` isn't in `.gitignore`. `detection-alert/data/detection-alert.db` currently shows up as untracked.
 9. **Limited audit trail.** Broker logs go only to stdout. The `mosquitto-log` volume is mounted but unused because there's no `log_dest file`. Denied publishes or subscribes aren't logged at the enabled levels, and the event store keeps no import audit table.
 10. **CSV validation is syntactic only.** `Double.parseDouble` accepts `NaN`/`Infinity`, and there are no physical-range checks or file-size limits.
-11. **Config drift.** `acl.conf` defines a `forecaster` user, but `generate-passwords.sh` and `pwfile-example` don't create it, and no forecast service is in `docker-compose.yml`. The `eventstore` MQTT account exists, but the event store is a CSV/CLI tool with no MQTT client.
+11. **Config drift.** `acl.conf` defines a `forecaster` user. `generate-passwords.sh` and `pwfile-example` now include it (DEFECT-6, fixed), but no forecast service is in `docker-compose.yml` yet. Also, `config/mosquitto-tls.conf` uses `per_listener_settings`, which Mosquitto 2.1 marks as deprecated (removed in 3.0); the compose image is pinned to 2.0. The `eventstore` MQTT account exists, but the event store is a CSV/CLI tool with no MQTT client.
 
 Gaps 1, 2, 11 and T16 involve code owned by other parts (`simulator/`, `detection-alert/`). They're recorded here rather than changed.
 
@@ -125,20 +125,22 @@ Gaps 1, 2, 11 and T16 involve code owned by other parts (`simulator/`, `detectio
 
 ## 6. How to verify the implemented controls
 
-Run these from the repo root. The unit tests run anywhere. The broker checks need Docker and the Mosquitto clients.
+Run these from the repo root. The unit tests run anywhere. The broker checks need a running broker and the Mosquitto clients: either the compose stack, or a native Mosquitto started as in the README section "Testing the broker without Docker".
 
-| Control | Command | Expected result |
-|---|---|---|
-| ACL least privilege (AC-3/6) | `./mvnw -q test -Dtest='BrokerAclValidator*Test,PartDPipelineIntegrationTest'` | All pass; the ACL tests load the real `config/acl.conf` |
-| Input validation, rollback (SI-10, SC-24) | `./mvnw -q test -Dtest='CsvImporter*Test,EventStoreEdgeCaseTest'` | All pass |
-| Full suite and coverage (SA-11) | `./mvnw clean verify` | 106 tests pass; report in `target/site/jacoco/index.html` |
-| No anonymous access (IA-2) | `grep -n allow_anonymous config/*.conf` | `allow_anonymous false` in both configs |
-| | `mosquitto_sub -h localhost -p 1883 -t '#'` | Connection refused: not authorised |
-| ACL at runtime (AC-3) | `mosquitto_sub -h localhost -u simulator -P <pw> -t 'sensors/#'` | Subscription denied (simulator is write-only) |
-| | `mosquitto_pub -h localhost -u dashboard -P <pw> -t alerts/m1 -m x` while a `detector`/`eventstore` subscriber watches `alerts/#` | Message never arrives |
-| Secrets kept out of Git (IA-5) | `git check-ignore -v config/pwfile config/certs/server.key` | Both matched by `.gitignore` |
-| TLS (SC-8) | `./config/generate-certs.sh && docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d` | Broker listening on 8883 |
-| | `mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 -u dashboard -P <pw> -t '#' -v` | Connects and receives telemetry |
-| | `openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt -tls1_1 </dev/null` | Handshake fails (TLS 1.2 minimum) |
-| | `openssl x509 -in config/certs/server.crt -noout -text \| grep -A1 'Subject Alternative'` | `localhost, mosquitto, 127.0.0.1` |
-| Audit logging (AU-2/12) | `docker logs mhd-mosquitto \| grep -E "New client\|not authorised"` | Timestamped connect and auth-failure lines |
+The last column is the result on 2026-11-28. Broker rows were run against a native Mosquitto 2.1.2 broker with `config/mosquitto-tls.conf` (QA IDs in brackets); the Docker-only rows were not run.
+
+| Control | Command | Expected result | Result (2026-11-28) |
+|---|---|---|---|
+| ACL least privilege (AC-3/6) | `./mvnw -q test -Dtest='BrokerAclValidator*Test,PartDPipelineIntegrationTest'` | All pass; the ACL tests load the real `config/acl.conf` | Pass |
+| Input validation, rollback (SI-10, SC-24) | `./mvnw -q test -Dtest='CsvImporter*Test,EventStoreEdgeCaseTest'` | All pass | Pass |
+| Full suite and coverage (SA-11) | `./mvnw clean verify` | 106 tests pass; report in `target/site/jacoco/index.html` | Pass |
+| No anonymous access (IA-2) | `grep -n allow_anonymous config/*.conf` | `allow_anonymous false` in both configs | Pass |
+| | `mosquitto_sub -h localhost -p 1883 -t '#'` | Connection refused: not authorised | Pass on 1883 and on 8883 over TLS (D-N-08); wrong password also refused (D-N-15) |
+| ACL at runtime (AC-3) | `mosquitto_sub -h localhost -u simulator -P <pw> -t 'sensors/#'` | Subscription denied (simulator is write-only) | Not run |
+| | `mosquitto_pub -h localhost -u dashboard -P <pw> -t alerts/m1 -m x` while a `detector`/`eventstore` subscriber watches `alerts/#` | Message never arrives | Pass for the same rule shape: `simulator` → `alerts/m1` and `dashboard` → `sensors/m1/telemetry` were not delivered, while an allowed publish was (D-N-16 to D-N-18) |
+| Secrets kept out of Git (IA-5) | `git check-ignore -v config/pwfile config/certs/server.key` | Both matched by `.gitignore` | Pass (inspection of `.gitignore`) |
+| TLS (SC-8) | `./config/generate-certs.sh && docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d` | Broker listening on 8883 | Docker not run; the native broker listened on 8883 with the same config |
+| | `mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 -u dashboard -P <pw> -t '#' -v` | Connects and receives telemetry | Pass: received over TLSv1.3, also via `127.0.0.1` (D-N-19); `openssl s_client` verify 0 (D-N-20); clients without the project CA rejected with "unknown ca" (D-N-21) |
+| | `openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt -tls1_1 </dev/null` | Handshake fails (TLS 1.2 minimum) | Inconclusive: the client used refused TLS 1.1 itself (D-N-22) |
+| | `openssl x509 -in config/certs/server.crt -noout -text \| grep -A1 'Subject Alternative'` | `localhost, mosquitto, 127.0.0.1` | Pass (D-N-05) |
+| Audit logging (AU-2/12) | `docker logs mhd-mosquitto \| grep -E "New client\|not authorised"` | Timestamped connect and auth-failure lines | Docker not run; the native broker log showed the TLS handshake failures and cipher details |

@@ -149,6 +149,37 @@ mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 \
 - 1883 stays open (with auth and ACLs) as the internal/dev fallback, so the simulator and detection-alert services keep using `tcp://mosquitto:1883` on the docker network without code changes.
 - Never commit anything in `config/certs/` (keys are ignored via `.gitignore`).
 
+#### Testing the broker without Docker
+
+With a native Mosquitto (e.g. `brew install mosquitto`), run the TLS config from a temp folder. `sed` rewrites the container paths to that folder:
+
+```bash
+./config/generate-passwords.sh && ./config/generate-certs.sh
+T=$(mktemp -d); mkdir "$T/data"
+cp config/acl.conf config/pwfile "$T/" && cp -r config/certs "$T/certs"
+chmod 600 "$T/acl.conf" "$T/pwfile"   # avoids Mosquitto 2.1 permission warnings
+sed -e "s#/mosquitto/config#$T#" -e "s#/mosquitto/certs#$T/certs#" -e "s#/mosquitto/data#$T/data#" \
+  config/mosquitto-tls.conf > "$T/mosquitto.conf"
+mosquitto -c "$T/mosquitto.conf"      # Ctrl+C to stop; on Homebrew: /opt/homebrew/sbin/mosquitto
+```
+
+In a second terminal (passwords are the dev defaults from `generate-passwords.sh`):
+
+```bash
+# Anonymous client -> "Connection Refused: not authorised"
+mosquitto_sub -h localhost -p 1883 -t '#' -C 1
+# ACL: simulator may not publish alerts -> the dashboard subscriber times out with nothing
+mosquitto_sub -h localhost -u dashboard -P <dashboard-pw> -t 'alerts/#' -C 1 -W 5 &
+mosquitto_pub -h localhost -u simulator -P <simulator-pw> -t alerts/m1 -m test
+# TLS with the project CA -> the message is received
+mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 -u dashboard -P <dashboard-pw> -t 'alerts/#' -C 1 -W 5 &
+mosquitto_pub --cafile config/certs/ca.crt -h localhost -p 8883 -u detector -P <detector-pw> -t alerts/m1 -m test
+# Certificate check -> "Verify return code: 0 (ok)"
+openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt </dev/null
+```
+
+Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; the compose image (`eclipse-mosquitto:2.0`) is unaffected.
+
 ## Progress So Far
 
 | Functional Requirement (from Phase 1) | Status | Notes |
