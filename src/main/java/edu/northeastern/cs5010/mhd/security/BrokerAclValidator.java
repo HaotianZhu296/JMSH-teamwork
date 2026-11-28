@@ -52,36 +52,38 @@ public class BrokerAclValidator {
     }
 
     public boolean canPublish(String user, String topic) {
-        return entries.stream()
-                .filter(e -> e.user().equals(user) && topicMatches(e.topic(), topic))
-                .anyMatch(e -> e.permission() == Permission.WRITE
-                        || e.permission() == Permission.READWRITE);
+        return isAllowed(user, topic, Permission.WRITE);
     }
 
     public boolean canSubscribe(String user, String topic) {
-        return entries.stream()
-                .filter(e -> e.user().equals(user) && topicMatches(e.topic(), topic))
-                .anyMatch(e -> e.permission() == Permission.READ
-                        || e.permission() == Permission.READWRITE);
+        return isAllowed(user, topic, Permission.READ);
     }
 
+    private boolean isAllowed(String user, String topic, Permission needed) {
+        if (user == null || topic == null) return false;   // unknown client / topic: deny
+        List<AclEntry> matching = entries.stream()
+                .filter(e -> e.user().equals(user) && topicMatches(e.topic(), topic))
+                .toList();
+        // A matching "deny" rule always wins, same as Mosquitto (DEFECT-1 fix).
+        if (matching.stream().anyMatch(e -> e.permission() == Permission.DENY)) return false;
+        return matching.stream().anyMatch(e -> e.permission() == needed
+                || e.permission() == Permission.READWRITE);
+    }
+
+    /**
+     * MQTT topic filter matching, compared level by level:
+     * "+" matches exactly one level, "#" matches the rest (including the parent,
+     * so "sensors/#" also matches "sensors"). Rewritten for DEFECT-2: the old
+     * version did not handle a lone "#" or filters like "sensors/+/#".
+     */
     static boolean topicMatches(String pattern, String topic) {
-        if (pattern.equals(topic)) return true;
-        if (pattern.endsWith("/#")) {
-            String prefix = pattern.substring(0, pattern.length() - 1);
-            return topic.startsWith(prefix) || topic.equals(prefix.substring(0, prefix.length() - 1));
+        String[] p = pattern.split("/", -1);   // -1 keeps empty levels, e.g. "a/"
+        String[] t = topic.split("/", -1);
+        for (int i = 0; i < p.length; i++) {
+            if (p[i].equals("#")) return true;
+            if (i >= t.length) return false;   // topic has fewer levels than the filter
+            if (!p[i].equals("+") && !p[i].equals(t[i])) return false;
         }
-        if (pattern.contains("+")) {
-            String[] patParts = pattern.split("/");
-            String[] topParts = topic.split("/");
-            if (patParts.length != topParts.length) return false;
-            for (int i = 0; i < patParts.length; i++) {
-                if (!patParts[i].equals("+") && !patParts[i].equals(topParts[i])) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        return false;
+        return p.length == t.length;           // topic must not have extra levels
     }
 }

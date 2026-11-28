@@ -29,8 +29,11 @@ public class CsvImporter {
         return readings.size();
     }
 
+    // Alerts and scores are parsed completely before anything is inserted, so a
+    // bad row rejects the whole file instead of leaving a partial import
+    // (DEFECT-4 fix; importReadings already worked this way).
     public int importAlerts(Path csvFile) throws IOException, SQLException {
-        int count = 0;
+        List<AlertRecord> alerts = new ArrayList<>();
         try (Reader reader = bomSkippingReader(csvFile);
              CSVParser parser = CSVFormat.DEFAULT.builder()
                      .setHeader()
@@ -40,21 +43,22 @@ public class CsvImporter {
                      .build()
                      .parse(reader)) {
             for (CSVRecord row : parser) {
-                AlertRecord alert = new AlertRecord(
+                alerts.add(new AlertRecord(
                         Long.parseLong(row.get("timestamp")),
                         row.get("machine_id"),
                         AlertRecord.Severity.valueOf(row.get("severity").toUpperCase()),
                         row.get("reason"),
-                        row.get("detector_name"));
-                store.insertAlert(alert);
-                count++;
+                        row.get("detector_name")));
             }
         }
-        return count;
+        for (AlertRecord alert : alerts) {
+            store.insertAlert(alert);
+        }
+        return alerts.size();
     }
 
     public int importScores(Path csvFile) throws IOException, SQLException {
-        int count = 0;
+        List<AnomalyScore> scores = new ArrayList<>();
         try (Reader reader = bomSkippingReader(csvFile);
              CSVParser parser = CSVFormat.DEFAULT.builder()
                      .setHeader()
@@ -64,16 +68,15 @@ public class CsvImporter {
                      .build()
                      .parse(reader)) {
             for (CSVRecord row : parser) {
-                AnomalyScore score = new AnomalyScore(
+                scores.add(new AnomalyScore(
                         Long.parseLong(row.get("timestamp")),
                         row.get("machine_id"),
                         Double.parseDouble(row.get("score")),
-                        row.get("model_name"));
-                store.insertScore(score);
-                count++;
+                        row.get("model_name")));
             }
         }
-        return count;
+        store.insertScoresBatch(scores);   // one transaction, rolled back on error
+        return scores.size();
     }
 
     List<SensorReading> parseReadings(Path csvFile, String defaultMachineId)

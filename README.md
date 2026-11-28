@@ -96,6 +96,7 @@ cd ..
 
 # Run all tests
 ./mvnw clean test              # root module (Part D event store, security)
+./mvnw clean verify            # root module + JaCoCo report in target/site/jacoco/index.html
 cd simulator && mvn clean test && cd ..   # simulator (Part A)
 cd detection-alert && ./mvnw clean test && cd ..  # detection-alert (Part C, needs MQTT broker running)
 
@@ -125,10 +126,10 @@ The broker requires authentication. Run `generate-passwords.sh` before `docker c
 ## Testing So Far
 
 - **Framework:** JUnit 5 with JaCoCo coverage
-- **Root module (Part D):** 34 tests — EventStore, CsvImporter, BrokerAclValidator, DashboardDataProvider
+- **Root module (Part D):** 106 tests — EventStore, CsvImporter, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 97% line / 90% branch coverage (see [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found)
 - **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
-- **Total: 62 tests, all passing**
+- **Total: 134 tests, all passing**
 
 ## Next Steps (Phase 3)
 
