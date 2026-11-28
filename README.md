@@ -106,12 +106,33 @@ docker compose down
 
 The broker requires authentication. Run `generate-passwords.sh` before `docker compose up`.
 
+### Enabling TLS
+
+The default `docker compose up` runs plain MQTT on 1883 and needs no certificates. To add the TLS listener on 8883:
+
+```bash
+# 1. Generate a self-signed CA + server cert into config/certs/ (git-ignored)
+#    SAN covers localhost, mosquitto and 127.0.0.1; FORCE=1 regenerates
+./config/generate-certs.sh
+
+# 2. Start with the TLS override (uses config/mosquitto-tls.conf)
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+# 3. Test a TLS connection from the host (same username/password and ACLs as 1883)
+mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 \
+  -u dashboard -P <dashboard-password> -t '#' -v
+```
+
+- 8883 uses TLS 1.2+, server-side certificates only (`require_certificate false`); clients still log in with username/password.
+- 1883 stays open (with auth and ACLs) as the internal/dev fallback, so the simulator and detection-alert services keep using `tcp://mosquitto:1883` on the docker network without code changes.
+- Never commit anything in `config/certs/` (keys are ignored via `.gitignore`).
+
 ## Progress So Far
 
 | Functional Requirement (from Phase 1) | Status | Notes |
 |---|---|---|
 | FR-1: Sensor simulator publishes dataset records as JSON over MQTT | Done | |
-| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS planned for Phase 3 |
+| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS available on 8883 via `docker-compose.tls.yml` (see [Enabling TLS](#enabling-tls)) |
 | FR-3: Detection service subscribes and validates messages | Done | |
 | FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Done | |
 | FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Deterministic placeholder model |
@@ -134,7 +155,7 @@ The broker requires authentication. Run `generate-passwords.sh` before `docker c
 ## Next Steps (Phase 3)
 
 - Build offline evaluation runner with confusion matrix reporting against performance targets
-- Add TLS encryption to the MQTT broker (auth and ACLs already in place)
+- Move internal services from 1883 to the TLS listener (8883) once their owners add TLS client support
 - Complete NIST SP 800-82 threat model and control mapping
 - Run two optimization rounds with before/after metrics
 - Validate detection latency (≤ 2 s) and end-to-end latency (≤ 5 s) under load

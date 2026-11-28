@@ -23,6 +23,8 @@ local/
 # Secrets
 .env
 config/pwfile
+config/certs/
+*.key
 
 # Datasets (large; download separately, see README)
 data/*.csv
