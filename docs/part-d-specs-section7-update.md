@@ -88,8 +88,8 @@ forecaster ─forecasts/<machineId>──────────▶ Mosquitto �
 
 ### 7.6 Known limitations / open issues
 
-1. **Demo data generators are on.** `flows.json` has two inject + function pairs ("Sim telemetry 2Hz" → "Gen telemetry", "Sim alert 5s" → "Gen alert") that create random data for `motor-01` / `motor-02` and feed the template directly. They are enabled, so the dashboard shows demo data even without the broker, and mixes it with real MQTT data when the broker is up. Disable these nodes for a "real data only" demo.
-2. **`forecasts/+` messages are not drawn yet.** The template only reads forecasts that come inside an alert message (`forecasts` field). A message on `forecasts/+` that has no `anomalyScore` / `modelScore` is ignored. Also, no service in the repo currently publishes to `forecasts/+`, and the current detection service does not add a `forecasts` field — so right now the forecast lines come only from the demo alert generator.
+1. **Demo data generators are off by default.** `flows.json` has two inject + function pairs ("Sim telemetry 2Hz" → "Gen telemetry", "Sim alert 5s" → "Gen alert") that create random data for `motor-01` / `motor-02` and feed the template directly. The two inject nodes are disabled (`"d": true`), so the dashboard shows only real MQTT data. They can be re-enabled for a demo without the broker (see the README); when enabled, their data is mixed with real MQTT data.
+2. **`forecasts/+` messages are not drawn yet.** The template only reads forecasts that come inside an alert message (`forecasts` field). A message on `forecasts/+` that has no `anomalyScore` / `modelScore` is ignored. Also, no service in the repo currently publishes to `forecasts/+`, and the current detection service does not add a `forecasts` field — so right now the forecast lines appear only when the (disabled by default) demo alert generator is turned on.
 3. No `adminAuth`, no TLS, plain-text demo credentials (see 7.5).
 4. The `node-red-dashboard` version is not pinned in the Dockerfile.
 5. The template loads the Inter font from Google Fonts, so the look depends on internet access (it falls back to system fonts offline).

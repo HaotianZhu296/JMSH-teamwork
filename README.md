@@ -119,6 +119,15 @@ MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
 
 Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`. `import-readings` expects AI4I-style columns (`Air temperature [K]`, ...) or snake_case ones (`air_temp_k`, `process_temp_k`, `rotational_speed_rpm`, `torque_nm`, `tool_wear_min`).
 
+### Dashboard demo data
+
+The dashboard (http://localhost:1880/ui) shows only real MQTT data by default. `dashboard/flows.json` still contains two demo-data generators, "Sim telemetry 2Hz" and "Sim alert 5s", but they are disabled (`"d": true`). To turn them back on for a demo without the broker:
+
+- In the Node-RED editor (http://localhost:1880): double-click each node, switch the **Enabled** toggle on (bottom left of the edit dialog), click **Done**, then **Deploy**. Note: `docker-compose.yml` mounts `flows.json` read-only, so Node-RED cannot save this change to the file (Deploy may report a save error, and the change is lost on restart). Use the next option for a lasting change.
+- Or remove the `"d": true` line from both nodes in `dashboard/flows.json` and restart the dashboard container.
+
+When enabled, the generators send random `motor-01`/`motor-02` data that is mixed with real broker data in the same view.
+
 ### Enabling TLS
 
 The default `docker compose up` runs plain MQTT on 1883 and needs no certificates. To add the TLS listener on 8883:

@@ -57,7 +57,7 @@ Coverage goal: at least 90% line coverage on Part D classes (measured by JaCoCo)
 
 ## 4. Test cases
 
-Status values: **Pass** = run and passed. **Pass (inspection)** = checked by reading the config, not by running a broker. **Not run** = written but not executed, with the reason. **Fail** = run and failed. The open problem in D-F-21 is listed as a defect in §5.
+Status values: **Pass** = run and passed. **Pass (inspection)** = checked by reading the config, not by running a broker. **Not run** = written but not executed, with the reason. **Fail** = run and failed. **Fixed** = failed on the first run, then fixed and re-checked by inspection. The problem found in D-F-21 is listed as DEFECT-7 in §5.
 
 ### 4.1 Functional test cases
 
@@ -83,7 +83,7 @@ Status values: **Pass** = run and passed. **Pass (inspection)** = checked by rea
 | D-F-18 | End-to-end Part D pipeline: CSV files → importer → on-disk SQLite → reopen → dashboard JSON | FR-7, FR-8 | `PartDPipelineIntegrationTest#csvToStoreToDashboardEndToEnd` | Data imported from CSV shows up in the dashboard JSON after the database is reopened | 1/1 passed | Pass |
 | D-F-19 | TLS is turned on through config only: the override replaces `mosquitto.conf` with `mosquitto-tls.conf` at the same path and mounts `config/certs` | FR-10, FR-2 | Inspection of `docker-compose.tls.yml`, `config/mosquitto-tls.conf` | No code or image change is needed. Port 8883 is published | Override mounts `./config/mosquitto-tls.conf:/mosquitto/config/mosquitto.conf:ro` and `./config/certs:/mosquitto/certs:ro`, and publishes `8883:8883` | Pass (inspection) |
 | D-F-20 | Live dashboard: open `http://localhost:1880/ui` with the stack running. The telemetry chart, gauge and alert feed update from MQTT | FR-8 | Manual: `docker compose up -d`, then check in a browser | Charts update from `sensors/+/telemetry`, and alerts from `alerts/#` appear in the feed | – | Not run (requires Docker) |
-| D-F-21 | Dashboard shows only real data from the broker | FR-8 | Inspection of `dashboard/flows.json` | Only `mqtt in` nodes feed the dashboard template | Two **enabled** demo generators (`Sim telemetry 2Hz` → `Gen telemetry`, `Sim alert 5s` → `Gen alert`) also feed `dashboard-tpl`. They send random `motor-01`/`motor-02` data with the same field names as real messages. See DEFECT-7 | Fail |
+| D-F-21 | Dashboard shows only real data from the broker | FR-8 | Inspection of `dashboard/flows.json` | Only `mqtt in` nodes feed the dashboard template | First run: two **enabled** demo generators (`Sim telemetry 2Hz` → `Gen telemetry`, `Sim alert 5s` → `Gen alert`) also fed `dashboard-tpl` with random `motor-01`/`motor-02` data (DEFECT-7). Re-check: both inject nodes now have `"d": true`, so only the `mqtt in` nodes send data. The two `Gen …` function nodes are still wired but get no input | Fixed – generators disabled; re-verify visually with Docker |
 | D-F-22 | Full stack works end to end: simulator → broker → detection-alert → dashboard | FR-2, FR-7, FR-8 (with FR-1, FR-3–FR-6) | Manual: `docker compose up -d`, then follow `docker compose logs` | Services connect with their own accounts, and alerts reach the dashboard | – | Not run (requires Docker) |
 
 ### 4.2 Non-functional and security test cases
@@ -140,7 +140,7 @@ JaCoCo coverage per class (from `target/site/jacoco/jacoco.csv`):
 
 The lines `EventStoreMain` misses are the usage and unknown-command branches. They call `System.exit`, which would stop the test JVM, so they aren't unit-tested.
 
-Manual and config-level checks: 9 rows run (D-F-19, D-N-03 to D-N-07, D-N-09 and D-N-14 local, plus D-F-21). Of these, 8 passed (D-N-04 found DEFECT-6 along the way) and D-F-21 failed. 3 rows not run because they need Docker (D-F-20, D-F-22, D-N-08).
+Manual and config-level checks: 9 rows run (D-F-19, D-N-03 to D-N-07, D-N-09 and D-N-14 local, plus D-F-21). Of these, 8 passed (D-N-04 found DEFECT-6 along the way). D-F-21 failed on the first run and is now fixed (DEFECT-7), pending a visual re-check with Docker. 3 rows not run because they need Docker (D-F-20, D-F-22, D-N-08).
 
 ## 5. Defects found
 
@@ -154,19 +154,19 @@ DEFECT-1 to DEFECT-5 were found while writing the expanded tests (commit `c20266
 | DEFECT-4 | `CsvImporter` | Alerts and scores were inserted one row at a time, so a bad row partway through left a partial import. | `CsvImporterEdgeCaseTest#unknownSeverityRejectsWholeAlertFile`, `#nonNumericScoreRejectsWholeScoreFile` | **Fixed** (`c202667`): the whole file is parsed first, then inserted |
 | DEFECT-5 | `EventStoreMain` | The usage text says `summary [db_path]` and `recent-alerts [limit] [db_path]` take optional arguments, but `args.length < 2` makes them print usage and exit when no arguments are given. | Code review while writing `EventStoreMainTest` | **Open (documented)**. Low impact: the README examples always pass the DB path |
 | DEFECT-6 | `config/generate-passwords.sh`, `config/pwfile` | `acl.conf` grants a `forecaster` user, but no password is created for it, so a forecast service couldn't log in. | D-N-04 inspection (also gap 11 in the threat model) | **Open**. Fix: add a `forecaster` line to `generate-passwords.sh` and regenerate `pwfile` once a forecast service is added to compose |
-| DEFECT-7 | `dashboard/flows.json` | Two enabled demo generators (`sim-inject` every 0.5 s, `sim-alert-inject` every 5 s) send random telemetry and alerts into the dashboard template next to real MQTT data. Live users would see made-up `motor-01`/`motor-02` values and alerts. | D-F-21 inspection | **Open**. Fix: disable the two inject nodes (`"d": true`) or move them to a separate demo flow, then check visually with Docker (D-F-20) |
+| DEFECT-7 | `dashboard/flows.json` | Two enabled demo generators (`sim-inject` every 0.5 s, `sim-alert-inject` every 5 s) send random telemetry and alerts into the dashboard template next to real MQTT data. Live users would see made-up `motor-01`/`motor-02` values and alerts. | D-F-21 inspection | **Fixed – generators disabled; re-verify visually with Docker.** Both inject nodes now have `"d": true` (re-enable steps in the README). Still to do: check the live UI with Docker (D-F-20) |
 
 Known security gaps that are open by design or owned by other parts are listed in [part-d-threat-model.md](part-d-threat-model.md) §4. Examples: plaintext 1883 still open, default dev passwords committed in several places including `docker-compose.yml` and `dashboard/flows_cred.json`, and no `adminAuth` on the Node-RED editor. They are not repeated here as test defects.
 
 ## 6. Summary
 
-**Results:** All 106 automated Part D tests pass. Line coverage is 97.3% and branch coverage is 89.6%. Every Part D class is at 100% line coverage except `EventStoreMain` (83.6%, the `System.exit` paths). Of the 9 config-level and manual checks that were run, 8 passed and 1 failed (D-F-21, the dashboard demo generators). 3 system tests that need Docker were not run.
+**Results:** All 106 automated Part D tests pass. Line coverage is 97.3% and branch coverage is 89.6%. Every Part D class is at 100% line coverage except `EventStoreMain` (83.6%, the `System.exit` paths). Of the 9 config-level and manual checks that were run, 8 passed and 1 (D-F-21, the dashboard demo generators) failed at first and is now fixed by disabling the generators. 3 system tests that need Docker were not run.
 
 **How well requirements are met:**
 
 - **FR-2 (auth, ACL, TLS): mostly met.** ACL behaviour is checked against the real `acl.conf` (allow, deny, wildcards, deny by default). The configs disable anonymous access and use hashed passwords. The TLS certificate chain and SAN were checked with OpenSSL, including a negative test. Not yet shown on a live broker (D-N-08). Missing `forecaster` credentials (DEFECT-6).
 - **FR-7 (event store): met.** Insert, batch, rollback, query, persistence, CSV import and the CLI are all covered and passing, including malformed input. DEFECT-5 (CLI optional arguments) is minor and documented.
-- **FR-8 (dashboard): partly verified.** The JSON data layer and its field contract pass, and the dashboard's MQTT access is least-privilege. The live Node-RED UI wasn't run (D-F-20). The shipped flow also mixes in demo data (DEFECT-7), which has to be fixed before the dashboard can be called correct.
+- **FR-8 (dashboard): partly verified.** The JSON data layer and its field contract pass, and the dashboard's MQTT access is least-privilege. The live Node-RED UI wasn't run (D-F-20). The demo-data generators that mixed fake data into the view (DEFECT-7) are now disabled by default; this still needs a visual check with Docker.
 - **FR-10 (broker config): met for the broker side.** Security settings and TLS are switched on only by config files and a compose override.
 
 **Known limitations of this testing:**

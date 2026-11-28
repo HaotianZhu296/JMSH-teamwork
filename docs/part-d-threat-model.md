@@ -63,7 +63,7 @@ L/I = likelihood / impact (L, M, H). "Impl." = whether the control is implemente
 | T5 | T | Malformed or hostile CSV corrupts the event store | CsvImporter / EventStore | M/M | Required headers, typed parsing, whole-file reject, batch rollback | Yes | `CsvImporter.java`, `EventStore.java`; `CsvImporterEdgeCaseTest` (`nonNumericValueRejectsWholeFile`, `unknownSeverityRejectsWholeAlertFile`, …), `EventStoreEdgeCaseTest` (`failedReadingBatchIsRolledBack`) |
 | T6 | T | SQL injection through `machine_id` or `reason` strings | EventStore | L/H | Parameterized `PreparedStatement` for every value | Yes | `EventStore.java` (no string-built SQL with user data); no dedicated injection test |
 | T7 | T | XSS via alert text: alert `machineId`/`reason` rendered with `innerHTML` in the toast | Dashboard `ui_template` | L/M | Only `detector` can write `alerts/#` (ACL limits who can inject) | Partial | `dashboard/flows.json` (`toast()` uses `innerHTML`); `config/acl.conf` |
-| T8 | T | Synthetic data shown as "LIVE": the dashboard's built-in generators (`Sim telemetry 2Hz`, `Sim alert 5s`) are enabled and feed the same view as real MQTT data | Dashboard | H/M | None | No | `dashboard/flows.json` (inject nodes `sim-inject`, `sim-alert-inject`, `once: true`) |
+| T8 | T | Synthetic data shown as "LIVE": the dashboard's built-in generators (`Sim telemetry 2Hz`, `Sim alert 5s`) feed the same view as real MQTT data when enabled | Dashboard | L/M | Generators disabled by default (`"d": true` on both inject nodes) | Yes | `dashboard/flows.json` (inject nodes `sim-inject`, `sim-alert-inject`); anyone with editor access could still re-enable them in memory (T15); not yet checked on a live UI |
 | T9 | R | A service denies it sent an alert; there's no per-message origin record | Broker / detection-alert | M/M | Connection logging with timestamps; separate account per service | Partial | `config/mosquitto.conf` (`connection_messages true`, `log_timestamp`); denied publishes are logged only at debug level, which isn't enabled |
 | T10 | I | Eavesdropping on telemetry or credentials on 1883 | Conduit TB-2 | M/M | TLS on 8883 | Partial | Same as T4; 1883 is published on the host (`docker-compose.yml`) |
 | T11 | I | Dashboard user reads all telemetry or alerts | Node-RED :1880 | M/L | None (no `httpNodeAuth`) | No | `dashboard/settings.js` |
@@ -92,7 +92,7 @@ L/I = likelihood / impact (L, M, H). "Impl." = whether the control is implemente
 | **SI-10** Information Input Validation | `CsvImporter`: required columns, numeric/enum parsing, unknown severity rejected, BOM handled, whole-file reject | T5, T6 | Yes for CSV (no range/NaN checks); Partial for MQTT (T16) |
 | **SI-7** Software, Firmware & Information Integrity | Parameterized SQL; transactions | T5, T6 | Yes |
 | **CM-2 / CM-6** Baseline & Configuration Settings | Broker and ACL configs version-controlled and mounted `:ro`; secure defaults (no anonymous) | T1, T2 | Yes |
-| **CM-7** Least Functionality | — (Node-RED editor and demo generators enabled in production config) | T8, T15 | No |
+| **CM-7** Least Functionality | Demo generators disabled by default in `flows.json`; Node-RED editor still enabled | T8, T15 | Partial |
 | **SA-11** Developer Testing | 106 JUnit tests + JaCoCo (`docs/part-d-testing.md`); ACL tests run against the shipped `config/acl.conf` | T2, T5 | Yes |
 | **RA-3** Risk Assessment | This document | all | Yes |
 
@@ -104,7 +104,7 @@ Each item was checked against the file named.
 2. **Default passwords in Git.** `sim_pass_2024`, `detect_pass_2024`, `evt_pass_2024` and `dash_pass_2024` appear in `config/generate-passwords.sh`. They're repeated in `docker-compose.yml` (simulator env), `detection-alert/src/main/resources/application.yaml`, `dashboard/flows_cred.json` and inline in `dashboard/flows.json`. `credentialSecret: false` in `dashboard/settings.js` keeps the Node-RED credential file unencrypted. Only the hashed `config/pwfile` is ignored.
 3. **Self-signed CA, server-side TLS only.** `require_certificate false` means no client certificates. There's no CRL/OCSP and no pinning beyond trusting `ca.crt`. The CA private key is generated next to the server key in `config/certs/`, and certs expire after 365 days with no rotation process.
 4. **Dashboard has no authentication.** `dashboard/settings.js` sets neither `adminAuth` nor `httpNodeAuth`, and there's no HTTPS. The flow editor, admin API and `/ui` are all open on :1880. The `:ro` mounts stop edits from persisting to disk but not from running in memory; this hasn't been verified at runtime.
-5. **Synthetic data in the HMI.** Two inject/function pairs in `dashboard/flows.json` generate random telemetry and alerts every 0.5 s / 5 s. They show under the "LIVE" badge next to real data (T8).
+5. **Synthetic data in the HMI (mitigated).** Two inject/function pairs in `dashboard/flows.json` can generate random telemetry and alerts every 0.5 s / 5 s, shown under the "LIVE" badge next to real data (T8). The inject nodes are now disabled by default (`"d": true`); they can still be re-enabled for a demo (see README) or by anyone with editor access (gap 4).
 6. **`innerHTML` in the alert toast** (T7). It's only exploitable by whoever can publish to `alerts/#`, which the ACL limits to `detector`.
 7. **No rate limiting or DoS limits.** There's no connection, message-size or inflight limit in `config/mosquitto.conf`, and fixed client IDs allow session takeover (T14).
 8. **SQLite not encrypted.** Neither `events.db` nor `detection-alert.db` is encrypted, and `*.db` isn't in `.gitignore`. `detection-alert/data/detection-alert.db` currently shows up as untracked.
@@ -112,14 +112,14 @@ Each item was checked against the file named.
 10. **CSV validation is syntactic only.** `Double.parseDouble` accepts `NaN`/`Infinity`, and there are no physical-range checks or file-size limits.
 11. **Config drift.** `acl.conf` defines a `forecaster` user, but `generate-passwords.sh` and `pwfile-example` don't create it, and no forecast service is in `docker-compose.yml`. The `eventstore` MQTT account exists, but the event store is a CSV/CLI tool with no MQTT client.
 
-Gaps 1, 2, 5, 11 and T16 involve code owned by other parts (`simulator/`, `detection-alert/`). They're recorded here rather than changed.
+Gaps 1, 2, 11 and T16 involve code owned by other parts (`simulator/`, `detection-alert/`). They're recorded here rather than changed.
 
 ## 5. Recommended next steps (priority order)
 
 1. Move internal clients to 8883 (or a TLS-only internal listener), then stop publishing 1883 on the host.
 2. Replace the committed defaults with env vars or Docker secrets, and set a `credentialSecret`.
 3. Add Node-RED `adminAuth` and `httpNodeAuth`, and disable the editor (`disableEditor: true`) or bind :1880 to `127.0.0.1`.
-4. Disable the dashboard demo generators, or label them clearly as demo; switch `toast()` to `textContent`.
+4. Switch `toast()` to `textContent`. (The dashboard demo generators are now disabled by default.)
 5. Add `max_connections`, `message_size_limit`/`max_packet_size` and `use_username_as_clientid true` to the broker config.
 6. Add `*.db` to `.gitignore`, and range checks to `CsvImporter`.
 

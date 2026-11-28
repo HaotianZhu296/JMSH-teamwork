@@ -46,6 +46,7 @@
         "id": "sim-inject",
         "type": "inject",
         "z": "mhd-tab",
+        "d": true,
         "name": "Sim telemetry 2Hz",
         "props": [
             {
@@ -91,6 +92,7 @@
         "id": "sim-alert-inject",
         "type": "inject",
         "z": "mhd-tab",
+        "d": true,
         "name": "Sim alert 5s",
         "props": [
             {
