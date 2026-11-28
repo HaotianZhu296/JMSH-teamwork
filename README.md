@@ -132,7 +132,7 @@ mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 \
 | Functional Requirement (from Phase 1) | Status | Notes |
 |---|---|---|
 | FR-1: Sensor simulator publishes dataset records as JSON over MQTT | Done | |
-| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS available on 8883 via `docker-compose.tls.yml` (see [Enabling TLS](#enabling-tls)) |
+| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS available on 8883 via `docker-compose.tls.yml` (see [Enabling TLS](#enabling-tls)); threat model and NIST control mapping in [docs/part-d-threat-model.md](docs/part-d-threat-model.md) |
 | FR-3: Detection service subscribes and validates messages | Done | |
 | FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Done | |
 | FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Deterministic placeholder model |
@@ -156,7 +156,7 @@ mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 \
 
 - Build offline evaluation runner with confusion matrix reporting against performance targets
 - Move internal services from 1883 to the TLS listener (8883) once their owners add TLS client support
-- Complete NIST SP 800-82 threat model and control mapping
+- NIST SP 800-82 threat model and control mapping: first version done, see [docs/part-d-threat-model.md](docs/part-d-threat-model.md); next, close the gaps it lists (plaintext 1883, committed default passwords, no dashboard auth)
 - Run two optimization rounds with before/after metrics
 - Validate detection latency (≤ 2 s) and end-to-end latency (≤ 5 s) under load
 
