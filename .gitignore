@@ -26,5 +26,8 @@ config/pwfile
 config/certs/
 *.key
 
+# SQLite databases created at runtime (event store CLI events.db, detection-alert/data/)
+*.db
+
 # Datasets (large; download separately, see README)
 data/*.csv

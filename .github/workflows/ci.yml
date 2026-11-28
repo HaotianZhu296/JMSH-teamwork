@@ -1,0 +1,36 @@
+# CI for the root Maven project (Part D: event store, ACL validator, dashboard data).
+# Builds and tests on every push and pull request, then uploads the JaCoCo report.
+# Simulator, training and detection-alert have their own builds and are not run here.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      # clean verify = compile + unit/integration tests + JaCoCo report
+      - name: Build and test
+        run: mvn -B clean verify
+
+      # Keep the coverage report even if tests fail, so failures can be inspected
+      - name: Upload JaCoCo report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco
+          if-no-files-found: warn
