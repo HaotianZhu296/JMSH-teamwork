@@ -2,6 +2,7 @@
 # Usage (after ./config/generate-certs.sh):
 #   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 # Port 1883 stays open so internal services keep using tcp://mosquitto:1883.
+# Does not set image:; inherits eclipse-mosquitto:2.1.4-alpine from docker-compose.yml.
 services:
   mosquitto:
     ports:
