@@ -1,0 +1,8 @@
+target/
+data/
+models*/
+local/
+docs/
+examples/
+results/*
+!results/rolling_full_v1/

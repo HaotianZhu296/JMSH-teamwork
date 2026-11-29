@@ -1,0 +1,13 @@
+# Root build context is used only by the event-store image (Dockerfile).
+.git
+.github
+target/
+data/
+config/
+local/
+dashboard/
+detection-alert/
+simulator/
+training/
+docs/
+*.db

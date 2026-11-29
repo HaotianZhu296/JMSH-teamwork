@@ -1,0 +1,8 @@
+# Optional local override. Copy to docker-compose.override.yml (git-ignored) to use it;
+# `docker compose up` picks it up automatically.
+# Example: host port 1880 is already taken (e.g. a native Node-RED), so publish the
+# dashboard on 18800 instead: http://localhost:18800/ui
+services:
+  nodered:
+    ports: !override
+      - "18800:1880"
