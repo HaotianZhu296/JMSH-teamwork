@@ -17,12 +17,12 @@ mvn clean verify     # runs all root-module tests and writes target/site/jacoco/
 | CsvImporterTest | 8 | Simple/AI4I headers, BOM, alerts, scores, detection-alert °C export |
 | CsvImporterEdgeCaseTest | 23 | Empty file, header only, missing file, missing columns, short rows, non-numeric values, bad severity, lenient headers, camelCase °C, alert export edges |
 | EventStoreMainTest | 5 | CLI import/summary/recent commands; optional alert machine id (System.exit / live ingest not unit-tested) |
-| MqttEventIngestorTest | 15 | MQTT JSON → store: °C→K, alerts, SAFE skip, malformed/duplicate/unknown topic |
+| MqttEventIngestorTest | 16 | MQTT JSON → store: °C→K, alerts, SAFE skip, malformed/duplicate/unknown topic |
 | DashboardDataProviderTest | 6 | JSON content for summary, readings, scores, alerts |
 | DashboardDataProviderEdgeCaseTest | 8 | Exact JSON field names used by Node-RED, limits, sorting, escaping, closed store |
 | SensorReadingTest | 3 | Temperature difference, `toString`, °C→K helper |
 | PartDPipelineIntegrationTest | 2 | CSV files → CsvImporter → on-disk SQLite → reopen → DashboardDataProvider JSON; least-privilege checks on the shipped ACL |
-| **Total** | **132** | |
+| **Total** | **133** | |
 
 ## Coverage (JaCoCo 0.8.15)
 
