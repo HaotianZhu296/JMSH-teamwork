@@ -31,3 +31,6 @@ config/certs/
 
 # Datasets (large; download separately, see README)
 data/*.csv
+
+# Local compose overrides (see docker-compose.override.yml.example)
+docker-compose.override.yml

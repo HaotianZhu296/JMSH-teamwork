@@ -112,6 +112,22 @@
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.4.1</version>
             </plugin>
+            <!-- Runnable jar for the event-store Docker image: `java -jar app.jar <command> ...`
+                 with dependencies in lib/ next to it (see Dockerfile) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>edu.northeastern.cs5010.mhd.store.EventStoreMain</mainClass>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix>lib/</classpathPrefix>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>

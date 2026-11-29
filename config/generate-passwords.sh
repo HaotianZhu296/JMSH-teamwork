@@ -25,7 +25,7 @@ mosquitto_passwd -c -b "$PWFILE" simulator sim_pass_2024
 mosquitto_passwd    -b "$PWFILE" detector  detect_pass_2024
 mosquitto_passwd    -b "$PWFILE" eventstore evt_pass_2024
 mosquitto_passwd    -b "$PWFILE" dashboard  dash_pass_2024
-# forecaster matches the "user forecaster" block in acl.conf (no service uses it yet)
+# forecaster matches the "user forecaster" block in acl.conf (forecast service in docker-compose.yml)
 mosquitto_passwd    -b "$PWFILE" forecaster forecast_pass_2024
 
 # Permissions: Mosquitto >= 2.1 warns when pwfile is group/world-readable,
