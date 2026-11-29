@@ -2,7 +2,7 @@
 
 Scope: the MQTT-based monitoring stack in this repository (simulator → Mosquitto → detection-alert → event store / Node-RED dashboard).
 Approach: NIST SP 800-82 Rev. 3 treats an OT system as zones and conduits and selects safeguards from the SP 800-53 OT overlay. Threats are grouped with STRIDE, and likelihood and impact are rated Low/Medium/High in the style of SP 800-30.
-Everything below comes from files in the repo as of branch `part-d/final-polish`. Docker is not installed on the authoring machine, so the compose stack was **not run**. The broker controls were checked live on 2026-11-28 against a native Mosquitto 2.1.2 broker using the shipped TLS config, ACL and password file; results are in §6 and in [part-d-qa-test-cases.md](part-d-qa-test-cases.md) (D-N-08, D-N-15 to D-N-22).
+Everything below comes from files in the repo as of branch `part-d/final-polish`. Docker is not installed on the authoring machine, so the compose stack was **not run**. The broker controls were checked live on 2026-11-28 against a native Mosquitto 2.1.2 broker using the shipped TLS config, ACL and password file; results are in §6 and in [part-d-qa-test-cases.md](part-d-qa-test-cases.md) (D-N-08, D-N-15 to D-N-22). Live MQTT ingest (`EventStoreMain ingest`, D-F-29) was verified the same day on plain 1883 and TLS 8883.
 
 ## 1. System overview and trust boundaries
 
@@ -116,7 +116,7 @@ Each item was checked against the file named.
 
 ### Live MQTT ingest and untrusted payloads
 
-The subscriber authenticates as `eventstore` (read-only on `alerts/#`, `sensors/#`, `forecasts/#` in `config/acl.conf`) — it cannot publish. Payloads are treated as untrusted: `MqttEventIngestor.handle` requires UTF-8 JSON with expected fields, converts telemetry °C→K at the boundary, uses receive time for alerts (no timestamp in the payload), stores only WARNING/CRITICAL, and logs/skips malformed, empty, non-UTF-8, or unknown-topic messages without crashing the callback.
+The subscriber authenticates as `eventstore` (read-only on `alerts/#`, `sensors/#`, `forecasts/#` in `config/acl.conf`) — it cannot publish. Payloads are treated as untrusted: `MqttEventIngestor.handle` requires UTF-8 JSON with expected fields, converts telemetry °C→K at the boundary, uses receive time for alerts (no timestamp in the payload), stores only WARNING/CRITICAL, and logs/skips malformed, empty, non-UTF-8, or unknown-topic messages without crashing the callback. Verified live (D-F-29, 2026-11-28 ~17:00 PT): 1500 readings / 270 alerts (203 CRITICAL, 67 WARNING) matching detection-alert; malformed payloads skipped; ACL blocked a `simulator` alert publish; TLS 8883 stored a CRITICAL alert over TLSv1.3.
 
 Gaps 1, 2, 11 and T16 involve code owned by other parts (`simulator/`, `detection-alert/`). They're recorded here rather than changed.
 
@@ -150,3 +150,4 @@ The last column is the result on 2026-11-28. Broker rows were run against a nati
 | | `openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt -tls1_1 </dev/null` | Handshake fails (TLS 1.2 minimum) | Inconclusive: the client used refused TLS 1.1 itself (D-N-22) |
 | | `openssl x509 -in config/certs/server.crt -noout -text \| grep -A1 'Subject Alternative'` | `localhost, mosquitto, 127.0.0.1` | Pass (D-N-05) |
 | Audit logging (AU-2/12) | `docker logs mhd-mosquitto \| grep -E "New client\|not authorised"` | Timestamped connect and auth-failure lines | Docker not run; the native broker log showed the TLS handshake failures and cipher details |
+| Live MQTT ingest (SI-10) | `EventStoreMain ingest` against native Mosquitto (plain 1883 + TLS 8883); simulator + detection-alert producers | Readings/WARNING/CRITICAL stored; SAFE ignored; malformed skipped; ACL-denied publishes not stored | Pass (live, D-F-29): 1500 readings, 270 alerts (203 CRITICAL / 67 WARNING) match detection-alert; TLS CRITICAL stored; 3 malformed skipped; `simulator`→`alerts/` dropped by ACL |

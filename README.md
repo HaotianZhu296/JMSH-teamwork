@@ -151,7 +151,7 @@ mvn -q compile exec:java \
   -Dexec.args="ingest events.db ssl://localhost:8883 eventstore"
 ```
 
-Limitations: one SQLite connection (callbacks are synchronized); in-memory dedup only (no schema change); no broker → store path inside Docker Compose yet (run `ingest` on the host against published 1883/8883).
+Limitations: one SQLite connection (callbacks are synchronized); in-memory dedup only (no schema change); no broker → store path inside Docker Compose yet (run `ingest` on the host against published 1883/8883). Verified live 2026-11-28 (~17:00 PT, Mosquitto 2.1.2 native): plain 1883 stored 1500 readings / 270 alerts matching detection-alert; TLS 8883 stored a CRITICAL alert (TLSv1.3); malformed payloads skipped; ACL dropped a `simulator`→`alerts/` publish. Known Low issue: SIGTERM can hang 30+ s if the broker is already down (DEFECT-8 in `docs/part-d-qa-test-cases.md`).
 
 ### Dashboard (Node-RED)
 
