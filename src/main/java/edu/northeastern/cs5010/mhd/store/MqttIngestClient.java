@@ -8,6 +8,8 @@ import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -21,6 +23,10 @@ public class MqttIngestClient implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(MqttIngestClient.class.getName());
     private static final int QOS = 1;
+    /** Upper bounds for shutdown, so a dead broker cannot stall SIGTERM / docker stop. */
+    static final long DISCONNECT_QUIESCE_MS = 500;
+    static final long DISCONNECT_TIMEOUT_MS = 1_000;
+    static final long SHUTDOWN_WAIT_MS = 3_000;
 
     private final MqttEventIngestor ingestor;
     private final MqttClient client;
@@ -42,12 +48,27 @@ public class MqttIngestClient implements AutoCloseable {
         String username = args.length > 3 ? args[3] : defaultUser;
         String password = args.length > 4 ? args[4] : defaultPassword;
 
+        // The shutdown hook stops the loop, then waits (bounded) until the MQTT client and the
+        // store are closed. Without the wait the JVM halts as soon as the hook returns.
+        AtomicBoolean running = new AtomicBoolean(true);
+        CountDownLatch closed = new CountDownLatch(1);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            running.set(false);
+            try {
+                closed.await(SHUTDOWN_WAIT_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "ingest-shutdown"));
+
         try (EventStore store = new EventStore(dbPath)) {
             MqttEventIngestor ingestor = new MqttEventIngestor(store);
             try (MqttIngestClient client = new MqttIngestClient(ingestor, brokerUrl)) {
                 client.connect(username, password);
-                client.runUntilInterrupted(brokerUrl, username, dbPath);
+                client.runUntilStopped(running, brokerUrl, username, dbPath);
             }
+        } finally {
+            closed.countDown();
         }
     }
 
@@ -73,15 +94,11 @@ public class MqttIngestClient implements AutoCloseable {
     }
 
     /**
-     * Blocks until the JVM shutdown hook fires (Ctrl+C). Prints each newly stored
-     * alert and a count line about every 10 seconds.
+     * Blocks until {@code running} is cleared (by the shutdown hook on Ctrl+C / SIGTERM).
+     * Prints each newly stored alert and a count line about every 10 seconds.
      */
-    public void runUntilInterrupted(String brokerUrl, String username, String dbPath)
-            throws InterruptedException {
-        AtomicBoolean running = new AtomicBoolean(true);
-        Thread shutdown = new Thread(() -> running.set(false), "ingest-shutdown");
-        Runtime.getRuntime().addShutdownHook(shutdown);
-
+    public void runUntilStopped(AtomicBoolean running, String brokerUrl, String username,
+                                String dbPath) throws InterruptedException {
         System.out.printf("Ingesting from %s as %s into %s (Ctrl+C to stop)%n",
                 brokerUrl, username, dbPath);
 
@@ -114,13 +131,19 @@ public class MqttIngestClient implements AutoCloseable {
         return client.isConnected();
     }
 
+    /**
+     * Disconnects with short timeouts (a plain {@code disconnect()} can wait 30+ s on a broker
+     * that is already gone), then force-closes so a pending auto-reconnect does not block.
+     */
     @Override
     public void close() {
         try {
-            if (client.isConnected()) {
-                client.disconnect();
-            }
-            client.close();
+            client.disconnectForcibly(DISCONNECT_QUIESCE_MS, DISCONNECT_TIMEOUT_MS);
+        } catch (MqttException e) {
+            LOG.log(Level.FINE, "Disconnect on close failed (broker may be down)", e);
+        }
+        try {
+            client.close(true);
         } catch (MqttException e) {
             LOG.log(Level.WARNING, "Error closing MQTT client", e);
         }
