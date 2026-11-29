@@ -228,7 +228,7 @@ cd detection-alert && ./mvnw clean test && cd ..
 ## Next Steps (Phase 3)
 
 - Build offline evaluation runner with confusion matrix reporting against performance targets
-- Move internal services from 1883 to the TLS listener (8883) once their owners add TLS client support
+- Move internal services from 1883 to the TLS listener (8883). No code changes are needed: in a test, the simulator, detection-alert and the forecast service connected to `ssl://localhost:8883` when the JVM trusted our CA (a PKCS12 truststore built with `keytool` from `config/certs/ca.crt`, passed via `-Djavax.net.ssl.trustStore`/`-Djavax.net.ssl.trustStorePassword` or `JAVA_TOOL_OPTIONS`) and the broker URL was set to `ssl://host:8883` (simulator `mqtt.broker`, detection-alert `MQTT_BROKER_URL`). Still missing is the deployment config: creating and mounting the truststore and setting the JVM options in the Dockerfiles/compose
 - NIST SP 800-82 threat model and control mapping: first version done, see [docs/part-d-threat-model.md](docs/part-d-threat-model.md); next, close the gaps it lists (plaintext 1883, committed default passwords, no dashboard auth)
 - Run two optimization rounds with before/after metrics
 - Validate detection latency (≤ 2 s) and end-to-end latency (≤ 5 s) under load
