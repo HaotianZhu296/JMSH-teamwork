@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
 import edu.northeastern.cs5010.mhd.model.AlertRecord;
 import edu.northeastern.cs5010.mhd.model.AnomalyScore;
 import edu.northeastern.cs5010.mhd.model.SensorReading;
@@ -106,7 +105,12 @@ public class MqttEventIngestor {
             }
             // forecasts/# and anything else: ignore quietly
             return Outcome.IGNORED;
-        } catch (JsonSyntaxException | IllegalArgumentException | SQLException e) {
+        } catch (SQLException e) {
+            // Store/DB failure — skip this message, keep the subscriber alive.
+            skip("bad message on " + topic + ": " + e.getMessage());
+            return Outcome.SKIPPED;
+        } catch (RuntimeException e) {
+            // Non-object JSON, wrong field types, etc. — never crash the subscriber.
             skip("bad message on " + topic + ": " + e.getMessage());
             return Outcome.SKIPPED;
         }

@@ -119,6 +119,45 @@ class MqttEventIngestorTest {
         assertEquals(1, ingestor.getSkipped());
     }
 
+    /**
+     * Non-object JSON and wrongly typed fields must be SKIPPED, never crash the subscriber.
+     */
+    @Test
+    void nonObjectAndWronglyTypedJsonAreSkipped() throws Exception {
+        // Array payload on both topics
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("sensors/motor-01/telemetry", utf8("[1,2]")));
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("alerts/motor-01", utf8("[1,2]")));
+        // Bare string, bare number, JSON null
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("sensors/motor-01/telemetry", utf8("\"text\"")));
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("sensors/motor-01/telemetry", utf8("123")));
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("sensors/motor-01/telemetry", utf8("null")));
+        // Object-typed machineId (getAsString → UnsupportedOperationException)
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("sensors/motor-01/telemetry",
+                        utf8("{\"machineId\":{\"a\":1},\"airTemperature\":1,\"processTemperature\":1,"
+                                + "\"rotationalSpeed\":1,\"torque\":1,\"toolWear\":0,\"timestampMs\":1}")));
+        // Array of objects in reasons (item.getAsString fails)
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("alerts/motor-01",
+                        utf8("{\"machineId\":\"m1\",\"alertStatus\":\"WARNING\","
+                                + "\"reasons\":[{\"x\":1}]}")));
+        // Non-numeric airTemperature
+        assertEquals(MqttEventIngestor.Outcome.SKIPPED,
+                ingestor.handle("sensors/motor-01/telemetry",
+                        utf8("{\"machineId\":\"m1\",\"airTemperature\":\"abc\","
+                                + "\"processTemperature\":1,\"rotationalSpeed\":1,"
+                                + "\"torque\":1,\"toolWear\":0,\"timestampMs\":1}")));
+
+        assertEquals(0, store.getReadingCount());
+        assertEquals(0, store.getAlertCount());
+        assertEquals(8, ingestor.getSkipped());
+    }
+
     @Test
     void missingMachineIdIsSkipped() throws Exception {
         String noMachine = """
