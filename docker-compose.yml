@@ -1,6 +1,7 @@
 services:
   mosquitto:
-    image: eclipse-mosquitto:2.0
+    # 2.1.4-alpine: accepts Homebrew 2.1 pwfile hashes ($7$1000$…). Tags 2/2.0/latest are still 2.0.23.
+    image: eclipse-mosquitto:2.1.4-alpine
     container_name: mhd-mosquitto
     ports:
       - "1883:1883"

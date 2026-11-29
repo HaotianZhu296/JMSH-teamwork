@@ -55,7 +55,7 @@ Coverage goal: at least 90% line coverage on Part D classes (measured by JaCoCo)
 | Coverage | JaCoCo 0.8.15 (`prepare-agent` + `report` in the `verify` phase) |
 | Libraries under test | sqlite-jdbc 3.46.1.3, commons-csv 1.12.0, Gson 2.11.0 |
 | TLS tooling | OpenSSL 4.1.0 (23 Oct 2026) |
-| Broker | Compose image `eclipse-mosquitto:2.0` (not run, see Containers). Live broker tests used **Mosquitto 2.1.2 (Homebrew) native broker; `mosquitto_pub`/`mosquitto_sub` clients; OpenSSL** (`s_client`), on `localhost` ports 1883 and 8883 |
+| Broker | Compose image `eclipse-mosquitto:2.1.4-alpine` (matches Homebrew 2.1 pwfile hashes; Colima live check 2026-11-28). Earlier unit/QA live broker tests used **Mosquitto 2.1.2 (Homebrew) native broker; `mosquitto_pub`/`mosquitto_sub` clients; OpenSSL** (`s_client`), on `localhost` ports 1883 and 8883 |
 | Containers | **Docker isn't installed**, so `docker compose` (broker + Node-RED + simulator + detection-alert) can't be run locally |
 | CI | GitHub Actions `ubuntu-latest`, Temurin JDK 17, `mvn -B clean verify`. This branch hasn't been pushed, so there is no CI run for it yet |
 | Test data | Small CSV fixtures written by each test into a JUnit `@TempDir` (simple and AI4I headers, a UTF-8 BOM, malformed rows). Generated objects such as the 5,000-reading batch. The real `config/acl.conf`. A throw-away CA and server certificate made by `config/generate-certs.sh /tmp/partd-qa/certs` |

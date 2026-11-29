@@ -101,6 +101,31 @@ docker compose down
 
 The broker requires authentication. Run `generate-passwords.sh` before `docker compose up`.
 
+### Docker / Colima (no Docker Desktop)
+
+On macOS without Docker Desktop, use Colima. The compose broker image is `eclipse-mosquitto:2.1.4-alpine` so password hashes from Homebrew Mosquitto 2.1 (`$7$1000$…`) work; an `eclipse-mosquitto:2.0` broker cannot decode those hashes (generate inside the 2.0 image if you pin to 2.0 — see `config/generate-passwords.sh`).
+
+**One-time install**
+
+```bash
+brew install colima docker docker-compose
+# Let the Docker CLI find the compose plugin (Apple Silicon Homebrew path):
+# put "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"] in ~/.docker/config.json
+colima start --cpus 2 --memory 4 --vm-type vz
+```
+
+**Every run** — clone and work under your home directory (Colima/Lima does not mount `/tmp`; bind-mounting compose files from `/tmp/...` fails with “not a directory”). Put `data/measures_v2.csv` in place, then:
+
+```bash
+colima start
+./config/generate-passwords.sh
+docker compose up --build
+# Dashboard: http://localhost:1880/ui
+# If host 1880 is already taken, add an override that maps e.g. "18800:1880"
+docker compose down
+colima stop
+```
+
 **Run parts locally (without Docker)**
 
 ```bash
@@ -222,7 +247,7 @@ mosquitto_pub --cafile config/certs/ca.crt -h localhost -p 8883 -u detector -P <
 openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt </dev/null
 ```
 
-Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; the compose image (`eclipse-mosquitto:2.0`) is unaffected.
+Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; it is already commented in `config/mosquitto-tls.conf`. The compose image (`eclipse-mosquitto:2.1.4-alpine`) matches host Homebrew 2.1 password hashes.
 
 ## Progress So Far
 
