@@ -19,4 +19,11 @@ class SensorReadingTest {
         assertEquals("Reading[machine=m1, procTemp=308.7K, airTemp=298.1K, rpm=1551]",
                 r.toString());
     }
+
+    @Test
+    void celsiusToKelvinAddsOffset() {
+        assertEquals(295.15, SensorReading.celsiusToKelvin(22.0), 1e-9);
+        assertEquals(SensorReading.CELSIUS_TO_KELVIN, SensorReading.celsiusToKelvin(0.0), 1e-9);
+    }
 }
+

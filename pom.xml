@@ -47,6 +47,13 @@
             <version>3.46.1.3</version>
         </dependency>
 
+        <!-- MQTT client for live EventStore ingestion (same as simulator/) -->
+        <dependency>
+            <groupId>org.eclipse.paho</groupId>
+            <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+            <version>1.2.5</version>
+        </dependency>
+
         <!-- Testing -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -93,6 +100,12 @@
                         </goals>
                     </execution>
                 </executions>
+                <configuration>
+                    <!-- Thin Paho connect/subscribe wrapper; needs a live broker to exercise. -->
+                    <excludes>
+                        <exclude>**/MqttIngestClient.class</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>

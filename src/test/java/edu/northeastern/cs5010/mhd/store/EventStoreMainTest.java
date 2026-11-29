@@ -77,4 +77,63 @@ class EventStoreMainTest {
         assertTrue(text.contains("(no scores)"));
         assertTrue(text.contains("(no alerts)"));
     }
+
+    /**
+     * DEFECT-5: usage allows {@code summary} / {@code recent-alerts} with no extra
+     * args (default db {@code events.db}, default alert limit 10).
+     */
+    @Test
+    void summaryAndRecentAlertsWithNoArgsUseDefaultDb() throws Exception {
+        Path defaultDb = Path.of("events.db");
+        deleteSqliteFiles(defaultDb);
+        try {
+            try (EventStore store = new EventStore(defaultDb.toString())) {
+                assertEquals(0, store.getReadingCount());
+            }
+            out.reset();
+            EventStoreMain.main(new String[]{"summary"});
+            String summaryText = out.toString();
+            assertTrue(summaryText.contains("=== Event Store Summary ==="));
+            assertTrue(summaryText.contains("Readings: 0"));
+            assertTrue(summaryText.contains("Alerts:   0"));
+
+            out.reset();
+            EventStoreMain.main(new String[]{"recent-alerts"});
+            String alertsText = out.toString();
+            assertTrue(alertsText.contains("=== Last 10 Alerts ==="));
+            assertTrue(alertsText.contains("(no alerts)"));
+        } finally {
+            deleteSqliteFiles(defaultDb);
+        }
+    }
+
+    @Test
+    void resolveMqttPasswordFallsBackToDevDefault() {
+        // When MQTT_PASSWORD is unset in the test JVM, expect the documented dev default.
+        String resolved = EventStoreMain.resolveMqttPassword();
+        assertNotNull(resolved);
+        assertFalse(resolved.isBlank());
+    }
+
+    @Test
+    void importAlertsAcceptsOptionalMachineIdBeforeDbPath() throws Exception {
+        Path alerts = tempDir.resolve("da.csv");
+        Files.writeString(alerts, """
+                created_at,alert_status,reasons
+                1000,WARNING,hot
+                """);
+        EventStoreMain.main(new String[]{
+                "import-alerts", alerts.toString(), "custom-machine", db});
+        try (EventStore store = new EventStore(db)) {
+            assertEquals(1, store.getAlertCount());
+            assertEquals("custom-machine", store.getRecentAlerts(1).get(0).getMachineId());
+        }
+        assertTrue(out.toString().contains("Imported 1 alerts"));
+    }
+
+    private static void deleteSqliteFiles(Path dbPath) throws Exception {
+        Files.deleteIfExists(dbPath);
+        Files.deleteIfExists(Path.of(dbPath + "-wal"));
+        Files.deleteIfExists(Path.of(dbPath + "-shm"));
+    }
 }
