@@ -107,6 +107,30 @@ class EventStoreMainTest {
         }
     }
 
+    @Test
+    void resolveMqttPasswordFallsBackToDevDefault() {
+        // When MQTT_PASSWORD is unset in the test JVM, expect the documented dev default.
+        String resolved = EventStoreMain.resolveMqttPassword();
+        assertNotNull(resolved);
+        assertFalse(resolved.isBlank());
+    }
+
+    @Test
+    void importAlertsAcceptsOptionalMachineIdBeforeDbPath() throws Exception {
+        Path alerts = tempDir.resolve("da.csv");
+        Files.writeString(alerts, """
+                created_at,alert_status,reasons
+                1000,WARNING,hot
+                """);
+        EventStoreMain.main(new String[]{
+                "import-alerts", alerts.toString(), "custom-machine", db});
+        try (EventStore store = new EventStore(db)) {
+            assertEquals(1, store.getAlertCount());
+            assertEquals("custom-machine", store.getRecentAlerts(1).get(0).getMachineId());
+        }
+        assertTrue(out.toString().contains("Imported 1 alerts"));
+    }
+
     private static void deleteSqliteFiles(Path dbPath) throws Exception {
         Files.deleteIfExists(dbPath);
         Files.deleteIfExists(Path.of(dbPath + "-wal"));

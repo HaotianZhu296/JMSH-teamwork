@@ -221,4 +221,59 @@ class CsvImporterEdgeCaseTest {
         assertEquals(-0.125, s.getScore(), 1e-12);
         assertEquals("IsolationForest", s.getModelName());
     }
+
+    @Test
+    void camelCaseCelsiusHeadersConvertToKelvin() throws Exception {
+        Path file = csv("""
+                created_at,airTemperature,processTemperature,rotationalSpeed,torque,toolWear
+                5000,22.0,65.5,2000,35,0
+                """);
+        importer.importReadings(file, "motor-01");
+        SensorReading r = store.getRecentReadings("motor-01", 1).get(0);
+        assertEquals(5000L, r.getTimestamp());
+        assertEquals(SensorReading.celsiusToKelvin(22.0), r.getAirTempK(), 1e-9);
+        assertEquals(SensorReading.celsiusToKelvin(65.5), r.getProcessTempK(), 1e-9);
+    }
+
+    @Test
+    void detectionAlertExportWithoutMachineIdUsesDefault() throws Exception {
+        Path file = csv("""
+                created_at,alert_status,reasons
+                1000,WARNING,too hot
+                """);
+        assertEquals(1, importer.importAlerts(file, "motor-01"));
+        AlertRecord a = store.getRecentAlerts(1).get(0);
+        assertEquals("motor-01", a.getMachineId());
+        assertEquals("too hot", a.getReason());
+        assertEquals("detection-alert", a.getDetectorName());
+    }
+
+    @Test
+    void detectionAlertExportUsesReasonColumnWhenReasonsAbsent() throws Exception {
+        Path file = csv("""
+                created_at,alert_status,reason,machine_id
+                1000,CRITICAL,plain reason,m9
+                """);
+        assertEquals(1, importer.importAlerts(file));
+        assertEquals("plain reason", store.getRecentAlerts(1).get(0).getReason());
+    }
+
+    @Test
+    void alertCsvWithoutRecognizedColumnsIsRejected() throws Exception {
+        Path file = csv("foo,bar\n1,2\n");
+        assertThrows(IllegalArgumentException.class, () -> importer.importAlerts(file));
+    }
+
+    @Test
+    void readingsMissingAllTemperatureAliasesAreRejected() throws Exception {
+        Path file = csv("""
+                rotational_speed,torque,tool_wear
+                1500,40,0
+                """);
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> importer.importReadings(file, "m1"));
+        assertTrue(ex.getMessage().contains("air_temperature")
+                || ex.getMessage().contains("air_temp_k"));
+    }
 }
+

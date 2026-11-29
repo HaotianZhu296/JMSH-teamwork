@@ -14,14 +14,15 @@ mvn clean verify     # runs all root-module tests and writes target/site/jacoco/
 | BrokerAclValidatorRulesTest | 19 | ACL parsing (keywords, comments, reload, missing file), read vs write, unknown/null users, deny rules, `+`/`#` wildcards |
 | EventStoreTest | 11 | Basic inserts, counts, filtering, ordering, limits |
 | EventStoreEdgeCaseTest | 20 | Empty results, newest-first ordering, limit 0/large/negative, batch rollback, NOT NULL violations, reopen, close |
-| CsvImporterTest | 6 | Simple and AI4I headers, BOM, alerts, scores |
-| CsvImporterEdgeCaseTest | 18 | Empty file, header only, missing file, missing columns, short rows, non-numeric values, bad severity, lenient headers |
-| EventStoreMainTest | 2 | CLI import/summary/recent commands (System.exit paths not testable) |
+| CsvImporterTest | 8 | Simple/AI4I headers, BOM, alerts, scores, detection-alert °C export |
+| CsvImporterEdgeCaseTest | 23 | Empty file, header only, missing file, missing columns, short rows, non-numeric values, bad severity, lenient headers, camelCase °C, alert export edges |
+| EventStoreMainTest | 5 | CLI import/summary/recent commands; optional alert machine id (System.exit / live ingest not unit-tested) |
+| MqttEventIngestorTest | 15 | MQTT JSON → store: °C→K, alerts, SAFE skip, malformed/duplicate/unknown topic |
 | DashboardDataProviderTest | 6 | JSON content for summary, readings, scores, alerts |
 | DashboardDataProviderEdgeCaseTest | 8 | Exact JSON field names used by Node-RED, limits, sorting, escaping, closed store |
-| SensorReadingTest | 2 | Temperature difference, `toString` |
+| SensorReadingTest | 3 | Temperature difference, `toString`, °C→K helper |
 | PartDPipelineIntegrationTest | 2 | CSV files → CsvImporter → on-disk SQLite → reopen → DashboardDataProvider JSON; least-privilege checks on the shipped ACL |
-| **Total** | **106** | (35 before this change) |
+| **Total** | **132** | |
 
 ## Coverage (JaCoCo 0.8.15)
 
@@ -29,13 +30,14 @@ mvn clean verify     # runs all root-module tests and writes target/site/jacoco/
 |---|---|---|
 | BrokerAclValidator | 100% (45/45) | 97.9% (47/48) |
 | EventStore | 100% (138/138) | 93.8% (15/16) |
-| CsvImporter | 100% (86/86) | 100% (18/18) |
+| CsvImporter | 100% (126/126) | 92.3% (48/52) |
+| MqttEventIngestor | 100% (106/106) | 81.4% (57/70) |
 | DashboardDataProvider | 100% (52/52) | 100% (8/8) |
-| EventStoreMain | 83.6% (61/73) | 68.6% (24/35) |
+| EventStoreMain | 68.6% (72/105) | 64.3% (36/56) |
 | Model classes | 100% | n/a |
-| **Overall** | **97.3% (429/441)** | **89.6% (112/125)** |
+| **Overall** | **94.7% (594/627)** | **84.1% (212/252)** |
 
-The missed EventStoreMain lines are the usage and unknown-command branches, which call `System.exit`.
+`MqttIngestClient` (thin Paho connect/subscribe/run loop) is excluded from JaCoCo — it needs a live broker. Missed `EventStoreMain` lines are mostly `System.exit` usage/unknown-command paths and the `ingest` CLI branch that only calls the excluded client.
 
 ## Defects found
 

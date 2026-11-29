@@ -117,7 +117,41 @@ MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
   -Dexec.args="summary"
 ```
 
-Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`. `summary` and `recent-alerts` work with no extra args (db defaults to `events.db`; alert limit defaults to 10). `import-readings` expects AI4I-style columns (`Air temperature [K]`, ...) or snake_case ones (`air_temp_k`, `process_temp_k`, `rotational_speed_rpm`, `torque_nm`, `tool_wear_min`).
+Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [machine_id] [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`, `ingest <db> [brokerUrl] [user] [password]` (see [Live ingestion](#live-ingestion-mqtt--eventstore)). `summary` and `recent-alerts` work with no extra args (db defaults to `events.db`; alert limit defaults to 10).
+
+`import-readings` accepts AI4I Kelvin headers (`Air temperature [K]`, …), snake_case Kelvin (`air_temp_k`, …), or detection-alert °C export columns (`air_temperature` / `airTemperature`, `process_temperature` / `processTemperature`, `rotational_speed` / `rotationalSpeed`, `torque`, `tool_wear` / `toolWear`, optional `created_at` as epoch ms). °C values are converted to K (+273.15) at import. `import-alerts` accepts the classic Part D CSV or a detection-alert `evaluations` export (`alert_status`, `reasons` joined by `;;`, `created_at`); SAFE rows are skipped; missing `machine_id` defaults to `motor-01` (override with the optional argument).
+
+### Live ingestion (MQTT → EventStore)
+
+Part D can subscribe to the broker as the least-privilege `eventstore` user (read-only on `sensors/#`, `alerts/#`, `forecasts/#`) and write into SQLite. Forecasts are ignored. Telemetry temperatures arrive in °C and are stored as Kelvin. Alert payloads have no timestamp — the receive time (`System.currentTimeMillis()`) is used. Only WARNING/CRITICAL alerts become rows (`detector_name=detection-alert`); SAFE is ignored. `modelScore` is stored as an anomaly score with model name `detection-alert`. Duplicate telemetry redeliveries (same `machineId`+`profileId`+`sampleIndex`) are dropped in memory.
+
+```bash
+# 1. Password file (creates eventstore / evt_pass_2024 among others)
+./config/generate-passwords.sh
+
+# 2. Start a broker (native Mosquitto as in "Testing the broker without Docker",
+#    or: docker compose up -d mosquitto)
+
+# 3. Live ingest into events.db (runs until Ctrl+C)
+mvn -q compile exec:java \
+  -Dexec.mainClass=edu.northeastern.cs5010.mhd.store.EventStoreMain \
+  -Dexec.args="ingest events.db"
+
+# Optional args: ingest <db> [brokerUrl] [username] [password]
+# Defaults: tcp://localhost:1883, user eventstore,
+# password from MQTT_PASSWORD (fallback evt_pass_2024 for local dev only).
+
+# TLS example (trust the project CA; build a PKCS12 truststore from config/certs/ca.crt):
+# keytool -importcert -alias mhd-ca -file config/certs/ca.crt \
+#   -keystore config/certs/truststore.p12 -storetype PKCS12 -storepass changeit -noprompt
+mvn -q compile exec:java \
+  -Djavax.net.ssl.trustStore=config/certs/truststore.p12 \
+  -Djavax.net.ssl.trustStorePassword=changeit \
+  -Dexec.mainClass=edu.northeastern.cs5010.mhd.store.EventStoreMain \
+  -Dexec.args="ingest events.db ssl://localhost:8883 eventstore"
+```
+
+Limitations: one SQLite connection (callbacks are synchronized); in-memory dedup only (no schema change); no broker → store path inside Docker Compose yet (run `ingest` on the host against published 1883/8883).
 
 ### Dashboard (Node-RED)
 
@@ -200,7 +234,7 @@ Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; the compose
 | FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Done | |
 | FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Deterministic placeholder model |
 | FR-6: Alert manager with severity and dedup | Done | |
-| FR-7: Event store persists readings, scores, alerts | Done | |
+| FR-7: Event store persists readings, scores, alerts | Done | CSV import + live MQTT ingest (`EventStoreMain ingest`) |
 | FR-8: Live dashboard with alert history (core) | Done | Node-RED with chart, gauge, alert feed; moved from stretch to core |
 | FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | MetricsCollector added with concrete targets; full evaluation pending |
 | FR-10: Config-driven thresholds and alert settings | Done | |
@@ -230,7 +264,7 @@ cd detection-alert && ./mvnw clean test && cd ..
 **Current results:**
 
 - **Framework:** JUnit 5 with JaCoCo coverage
-- **Root module (Part D):** 106 tests, all passing — EventStore, CsvImporter, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 97.3% line (429/441), 89.6% branch (112/125). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
+- **Root module (Part D):** 132 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.7% line (594/627), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
 - **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
 - **Total: 134 tests, all passing**

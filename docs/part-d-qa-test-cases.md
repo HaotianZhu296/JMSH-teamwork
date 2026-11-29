@@ -14,7 +14,7 @@ Live broker results (D-N-08, D-N-15 to D-N-22) come from one manual run on 2026-
 
 | Level | What we test | Tool | Why this level |
 |---|---|---|---|
-| **Unit** | Each Part D class on its own: `BrokerAclValidator`, `EventStore`, `CsvImporter`, `DashboardDataProvider`, `EventStoreMain`, model classes | JUnit 5, `@TempDir` for SQLite files | Most Part D logic is pure Java (ACL matching, SQL queries, CSV parsing, JSON building), so it can be tested quickly and repeatably without Docker. Edge-case classes (`*EdgeCaseTest`, `*RulesTest`) cover boundaries and bad input. |
+| **Unit** | Each Part D class on its own: `BrokerAclValidator`, `EventStore`, `CsvImporter`, `MqttEventIngestor`, `DashboardDataProvider`, `EventStoreMain`, model classes | JUnit 5, `@TempDir` for SQLite files | Most Part D logic is pure Java (ACL matching, SQL queries, CSV parsing, MQTT JSON handling, JSON building), so it can be tested quickly and repeatably without Docker. Edge-case classes (`*EdgeCaseTest`, `*RulesTest`) cover boundaries and bad input. Thin Paho wiring (`MqttIngestClient`) is excluded from JaCoCo (needs a live broker). |
 | **Integration** | CSV file → `CsvImporter` → on-disk SQLite → close and reopen → `DashboardDataProvider` JSON. Also the real `config/acl.conf` loaded by the validator | JUnit 5 (`PartDPipelineIntegrationTest`) | This checks that the parts fit together on real files, not just in memory. It also catches config drift in the shipped ACL file. |
 | **Config-level** | Mosquitto configs (`allow_anonymous`, `password_file`, `acl_file`, TLS listener settings), `.gitignore` for secrets, the hash format in `pwfile`, the TLS certificates made by `generate-certs.sh`, and the MQTT topics Node-RED subscribes to | Inspection, `openssl verify` / `openssl x509` | Fast checks that the shipped configuration says the right thing and that the certificates are valid. The live broker tests below then confirm the broker actually behaves that way. |
 | **Manual – live broker** | A real Mosquitto broker running the shipped TLS config, ACL and password file: anonymous and wrong-password clients are refused, ACLs block out-of-role publishes, TLS on 8883 works only with the project CA | Native Mosquitto 2.1.2, `mosquitto_sub/pub`, `openssl s_client` | Checks real broker enforcement, not just our reading of the config. Runs without Docker (D-N-08, D-N-15 to D-N-22). |
@@ -90,6 +90,11 @@ Status values: **Pass** = run and passed. **Pass (inspection)** = checked by rea
 | D-F-22 | Full stack works end to end: simulator → broker → detection-alert → dashboard | FR-2, FR-7, FR-8 (with FR-1, FR-3–FR-6) | Manual: `docker compose up -d`, then follow `docker compose logs` | Services connect with their own accounts, and alerts reach the dashboard | – | Not run (requires Docker) |
 | D-F-23 | Dashboard routes MQTT by topic: forecasts never create alerts/toasts/score points; alerts WARNING creates a row; telemetry updates gauge | FR-8 | `node dashboard/test-routing.js` (extracts `decideRoute` from `flows.json`) | Forecast topic → forecast lines only; alerts WARNING → row + toast; telemetry → gauge; SAFE → no toast; inject nodes still `"d": true`; no inline broker credentials in `flows.json` | Run after Step 10: script printed `OK: topic routing, SAFE no-toast, telemetry, credentials, generators disabled` | Pass |
 | D-F-24 | Broker credentials are not duplicated in `flows.json` | NFR-SEC, FR-8 | Inspection of `dashboard/flows.json` + `flows_cred.json`; also asserted by `test-routing.js` | Credentials only under `mhd-broker-cfg` in `flows_cred.json`; broker `clientid` empty (Node-RED auto-generates) | Inline `credentials` block removed; `flows_cred.json` still has the same node id key | Pass (inspection) |
+| D-F-25 | MQTT ingest: valid telemetry → reading stored with °C→K | FR-7 | `MqttEventIngestorTest#validTelemetryIsStoredWithCelsiusToKelvin` | Air/process temps stored as K (= °C + 273.15); rpm/torque/toolWear unchanged | Observed from unit run | Pass |
+| D-F-26 | MQTT ingest: WARNING/CRITICAL alerts stored; SAFE ignored; reasons joined | FR-7 | `MqttEventIngestorTest#warningAndCriticalAlertsAreStoredWithReceiveTime`, `#safeAlertIsNotStored`, `#reasonJoiningUsesSemicolonSpace` | Alert rows use receive time; `detector_name=detection-alert`; `modelScore` → scores table; SAFE not stored; reasons joined with `"; "` | Observed from unit run | Pass |
+| D-F-27 | MQTT ingest: malformed / missing fields / unknown topic / bad payload / duplicate redelivery | FR-7 | `MqttEventIngestorTest#malformedJsonIsSkipped`, `#missingMachineIdIsSkipped`, `#unknownTopicIsIgnored`, `#emptyAndNonUtf8PayloadAreSkipped`, `#duplicateRedeliveryIsDropped`, `#topicHelpersRecognizeShapes` | Skip or ignore without crashing; QoS-1 duplicate (same machineId/profileId/sampleIndex) dropped | Observed from unit run | Pass |
+| D-F-28 | CSV import accepts detection-alert `evaluations` export (°C + alert_status) | FR-7 | `CsvImporterTest#importReadingsFromDetectionAlertCelsiusExport`, `#importAlertsFromDetectionAlertExportSkipsSafe`; `CsvImporterEdgeCaseTest#camelCaseCelsiusHeadersConvertToKelvin`, `#detectionAlertExportWithoutMachineIdUsesDefault` | Readings converted °C→K; SAFE alerts skipped; reasons `;;` → `"; "`; default machine id when column missing | Observed from unit run | Pass |
+| D-F-29 | Live broker: `EventStoreMain ingest` stores telemetry and alerts from Mosquitto | FR-7 | Manual: start broker (README "Testing the broker without Docker"), run `ingest events.db`, publish sample telemetry/alert | Readings and WARNING/CRITICAL alerts appear in `summary` / `recent-alerts` | – | Not run (operator will run live and update) |
 
 ### 4.2 Non-functional and security test cases
 
@@ -120,38 +125,40 @@ Status values: **Pass** = run and passed. **Pass (inspection)** = checked by rea
 
 ### 4.3 Automated suite summary
 
-`mvn clean verify`, 2026-11-28: **106 tests, 0 failures, 0 errors, 0 skipped**. Build time 2.35 s. No `@Disabled` tests in `src/test`.
+`mvn clean verify`, 2026-11-28 (after MQTT ingest + detection-alert CSV support): **132 tests, 0 failures, 0 errors, 0 skipped**. No `@Disabled` tests in `src/test`.
 
-| Test class | Tests | Failures / Errors / Skipped | Time (s) |
-|---|---|---|---|
-| `security.BrokerAclValidatorTest` | 12 | 0 / 0 / 0 | 0.027 |
-| `security.BrokerAclValidatorRulesTest` | 19 | 0 / 0 / 0 | 0.030 |
-| `store.EventStoreTest` | 11 | 0 / 0 / 0 | 0.029 |
-| `store.EventStoreEdgeCaseTest` | 20 | 0 / 0 / 0 | 0.060 |
-| `store.CsvImporterTest` | 6 | 0 / 0 / 0 | 0.016 |
-| `store.CsvImporterEdgeCaseTest` | 18 | 0 / 0 / 0 | 0.045 |
-| `store.EventStoreMainTest` | 2 | 0 / 0 / 0 | 0.009 |
-| `dashboard.DashboardDataProviderTest` | 6 | 0 / 0 / 0 | 0.144 |
-| `dashboard.DashboardDataProviderEdgeCaseTest` | 8 | 0 / 0 / 0 | 0.024 |
-| `model.SensorReadingTest` | 2 | 0 / 0 / 0 | 0.001 |
-| `PartDPipelineIntegrationTest` | 2 | 0 / 0 / 0 | 0.013 |
-| **Total** | **106** | **0 / 0 / 0** | |
+| Test class | Tests | Failures / Errors / Skipped |
+|---|---|---|
+| `security.BrokerAclValidatorTest` | 12 | 0 / 0 / 0 |
+| `security.BrokerAclValidatorRulesTest` | 19 | 0 / 0 / 0 |
+| `store.EventStoreTest` | 11 | 0 / 0 / 0 |
+| `store.EventStoreEdgeCaseTest` | 20 | 0 / 0 / 0 |
+| `store.CsvImporterTest` | 8 | 0 / 0 / 0 |
+| `store.CsvImporterEdgeCaseTest` | 23 | 0 / 0 / 0 |
+| `store.EventStoreMainTest` | 5 | 0 / 0 / 0 |
+| `store.MqttEventIngestorTest` | 15 | 0 / 0 / 0 |
+| `dashboard.DashboardDataProviderTest` | 6 | 0 / 0 / 0 |
+| `dashboard.DashboardDataProviderEdgeCaseTest` | 8 | 0 / 0 / 0 |
+| `model.SensorReadingTest` | 3 | 0 / 0 / 0 |
+| `PartDPipelineIntegrationTest` | 2 | 0 / 0 / 0 |
+| **Total** | **132** | **0 / 0 / 0** |
 
-JaCoCo coverage per class (from `target/site/jacoco/jacoco.csv`):
+JaCoCo coverage per class (from `target/site/jacoco/jacoco.csv`; `MqttIngestClient` excluded):
 
 | Class | Line coverage | Branch coverage |
 |---|---|---|
 | `BrokerAclValidator` (+ `Permission`, `AclEntry`) | 100% (47/47) | 97.9% (47/48) |
 | `EventStore` | 100% (138/138) | 93.8% (15/16) |
-| `CsvImporter` | 100% (86/86) | 100% (18/18) |
+| `CsvImporter` | 100% (126/126) | 92.3% (48/52) |
+| `MqttEventIngestor` (+ `Outcome`) | 100% (111/111) | 81.4% (57/70) |
 | `DashboardDataProvider` | 100% (52/52) | 100% (8/8) |
-| `EventStoreMain` | 83.6% (61/73) | 68.6% (24/35) |
-| `SensorReading` | 100% (19/19) | n/a (no branches) |
+| `EventStoreMain` | 68.6% (72/105) | 64.3% (36/56) |
+| `SensorReading` | 100% (20/20) | n/a |
 | `AlertRecord` (+ `Severity`) | 100% (14/14) | n/a |
 | `AnomalyScore` | 100% (12/12) | n/a |
-| **Total (11 classes)** | **97.3% (429/441)** | **89.6% (112/125)** |
+| **Total** | **94.7% (594/627)** | **84.1% (212/252)** |
 
-The lines `EventStoreMain` misses are the usage and unknown-command branches. They call `System.exit`, which would stop the test JVM, so they aren't unit-tested.
+`EventStoreMain` misses are mostly `System.exit` usage/unknown-command paths and the `ingest` CLI branch (broker I/O is in excluded `MqttIngestClient`). Live broker ingest is D-F-29 (Not run).
 
 Manual and config-level checks: 18 rows run.
 
@@ -182,12 +189,12 @@ Observations from the live broker run (not defects, behaviour unchanged):
 
 ## 6. Summary
 
-**Results:** All 106 automated Part D tests pass. Line coverage is 97.3% and branch coverage is 89.6%. Every Part D class is at 100% line coverage except `EventStoreMain` (83.6%, the `System.exit` paths). Of the 18 config-level and live broker checks that were run, 16 passed, 1 (D-F-21, the dashboard demo generators) failed at first and is now fixed by disabling the generators, and 1 (D-N-22, TLS 1.1 downgrade) was inconclusive. The 2 full-stack tests that need Docker were not run.
+**Results:** All 132 automated Part D tests pass. Line coverage is 94.7% and branch coverage is 84.1% (`MqttIngestClient` excluded). Every measured Part D class is at 100% line coverage except `EventStoreMain` (68.6%, `System.exit` + live `ingest` CLI). Of the 18 config-level and live broker checks that were run, 16 passed, 1 (D-F-21, the dashboard demo generators) failed at first and is now fixed by disabling the generators, and 1 (D-N-22, TLS 1.1 downgrade) was inconclusive. The 2 full-stack tests that need Docker were not run. Live MQTT ingest (D-F-29) is Not run.
 
 **How well requirements are met:**
 
 - **FR-2 (auth, ACL, TLS): met.** ACL behaviour is checked against the real `acl.conf` (allow, deny, wildcards, deny by default). A live Mosquitto 2.1.2 broker running the shipped TLS config refused anonymous and wrong-password clients, blocked out-of-role publishes, and accepted TLS on 8883 only from clients trusting the project CA (D-N-08, D-N-15 to D-N-21). The `forecaster` credentials gap (DEFECT-6) is fixed. Still open: the TLS 1.2 minimum isn't shown live (D-N-22), and the compose `eclipse-mosquitto:2.0` image wasn't run.
-- **FR-7 (event store): met.** Insert, batch, rollback, query, persistence, CSV import and the CLI are all covered and passing, including malformed input. DEFECT-5 (CLI optional arguments for `summary` / `recent-alerts`) is fixed.
+- **FR-7 (event store): met.** Insert, batch, rollback, query, persistence, CSV import (including detection-alert exports), MQTT ingest unit tests (D-F-25–28) and the CLI are covered and passing, including malformed input. Live broker ingest (D-F-29) is Not run. DEFECT-5 (CLI optional arguments for `summary` / `recent-alerts`) is fixed.
 - **FR-8 (dashboard): partly verified.** The JSON data layer and its field contract pass, and the dashboard's MQTT access is least-privilege. Topic-based routing is checked by D-F-23 (`dashboard/test-routing.js`). The live Node-RED UI wasn't run (D-F-20). The demo-data generators that mixed fake data into the view (DEFECT-7) are now disabled by default; this still needs a visual check with Docker.
 - **FR-10 (broker config): met for the broker side.** Security settings and TLS are switched on only by config files and a compose override.
 

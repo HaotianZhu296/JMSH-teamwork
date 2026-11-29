@@ -27,6 +27,7 @@ Everything below comes from files in the repo as of branch `part-d/final-polish`
 
    Offline (TB-3):  CSV files ──▶ EventStoreMain / CsvImporter ──▶ events.db (SQLite)
                                   DashboardDataProvider ──▶ JSON
+   Live ingest (TB-1/TB-2): Mosquitto ──read-only user eventstore──▶ MqttEventIngestor ──▶ events.db
    * 8883 only with docker-compose.tls.yml
 ```
 
@@ -35,6 +36,7 @@ Everything below comes from files in the repo as of branch `part-d/final-polish`
 | TB-1 Container ↔ broker (internal conduit) | Telemetry, alerts, forecasts over MQTT 1883 | Username/password plus per-user topic ACL (`config/mosquitto.conf`, `config/acl.conf`) |
 | TB-2 Host/LAN ↔ containers | Published ports 1883, 1880 (8883 optional) | Broker auth; TLS on 8883; **none** on 1880 |
 | TB-3 Files ↔ event store | Operator-supplied CSV files written into SQLite | Header and type checks, all-or-nothing import (`CsvImporter`, `EventStore`) |
+| TB-1/2 → event store (live) | MQTT payloads from `sensors/+/telemetry` and `alerts/+` | Least-privilege `eventstore` ACL user (read-only); `MqttEventIngestor` validates JSON, skips malformed/unknown topics, ignores SAFE alerts and forecasts |
 
 Note: the live dashboard is fed only by MQTT. It does not read the event store; `DashboardDataProvider` is an offline JSON API that the tests exercise.
 
@@ -89,11 +91,11 @@ L/I = likelihood / impact (L, M, H). "Impl." = whether the control is implemente
 | **SC-5** Denial-of-Service Protection | — | T13, T14 | No |
 | **SC-28** Protection of Information at Rest | — | T12 | No |
 | **AU-2 / AU-3 / AU-8 / AU-12** Audit events, content, timestamps, generation | Mosquitto logs connections, auth failures, warnings with ISO timestamps to stdout (`docker logs`); EventStoreMain prints import counts | T9 | Partial (no ACL-denial logging, no central log retention) |
-| **SI-10** Information Input Validation | `CsvImporter`: required columns, numeric/enum parsing, unknown severity rejected, BOM handled, whole-file reject | T5, T6 | Yes for CSV (no range/NaN checks); Partial for MQTT (T16) |
+| **SI-10** Information Input Validation | `CsvImporter`: required columns, numeric/enum parsing, unknown severity rejected, BOM handled, whole-file reject. `MqttEventIngestor`: UTF-8/JSON/field checks; SAFE and unknown topics skipped | T5, T6 | Yes for CSV and Part D MQTT ingest (no range/NaN checks); Partial for detection-alert MQTT (T16) |
 | **SI-7** Software, Firmware & Information Integrity | Parameterized SQL; transactions | T5, T6 | Yes |
 | **CM-2 / CM-6** Baseline & Configuration Settings | Broker and ACL configs version-controlled and mounted `:ro`; secure defaults (no anonymous) | T1, T2 | Yes |
 | **CM-7** Least Functionality | Demo generators disabled by default in `flows.json`; Node-RED editor still enabled | T8, T15 | Partial |
-| **SA-11** Developer Testing | 106 JUnit tests + JaCoCo (`docs/part-d-testing.md`); ACL tests run against the shipped `config/acl.conf` | T2, T5 | Yes |
+| **SA-11** Developer Testing | 132 JUnit tests + JaCoCo (`docs/part-d-testing.md`); ACL tests run against the shipped `config/acl.conf`; MQTT ingest handler unit-tested | T2, T5 | Yes |
 | **RA-3** Risk Assessment | This document | all | Yes |
 
 ## 4. Known gaps and residual risks
@@ -110,7 +112,11 @@ Each item was checked against the file named.
 8. **SQLite not encrypted.** Neither `events.db` nor `detection-alert.db` is encrypted, and `*.db` isn't in `.gitignore`. `detection-alert/data/detection-alert.db` currently shows up as untracked.
 9. **Limited audit trail.** Broker logs go only to stdout. The `mosquitto-log` volume is mounted but unused because there's no `log_dest file`. Denied publishes or subscribes aren't logged at the enabled levels, and the event store keeps no import audit table.
 10. **CSV validation is syntactic only.** `Double.parseDouble` accepts `NaN`/`Infinity`, and there are no physical-range checks or file-size limits.
-11. **Config drift.** `acl.conf` defines a `forecaster` user. `generate-passwords.sh` and `pwfile-example` now include it (DEFECT-6, fixed), but no forecast service is in `docker-compose.yml` yet. Also, `config/mosquitto-tls.conf` uses `per_listener_settings`, which Mosquitto 2.1 marks as deprecated (removed in 3.0); the compose image is pinned to 2.0. The `eventstore` MQTT account exists, but the event store is a CSV/CLI tool with no MQTT client.
+11. **Config drift.** `acl.conf` defines a `forecaster` user. `generate-passwords.sh` and `pwfile-example` now include it (DEFECT-6, fixed), but no forecast service is in `docker-compose.yml` yet. Also, `config/mosquitto-tls.conf` uses `per_listener_settings`, which Mosquitto 2.1 marks as deprecated (removed in 3.0); the compose image is pinned to 2.0. The `eventstore` MQTT account is now used by `EventStoreMain ingest` / `MqttEventIngestor` (read-only ACL); it still is not wired into `docker-compose.yml` as a long-running service.
+
+### Live MQTT ingest and untrusted payloads
+
+The subscriber authenticates as `eventstore` (read-only on `alerts/#`, `sensors/#`, `forecasts/#` in `config/acl.conf`) — it cannot publish. Payloads are treated as untrusted: `MqttEventIngestor.handle` requires UTF-8 JSON with expected fields, converts telemetry °C→K at the boundary, uses receive time for alerts (no timestamp in the payload), stores only WARNING/CRITICAL, and logs/skips malformed, empty, non-UTF-8, or unknown-topic messages without crashing the callback.
 
 Gaps 1, 2, 11 and T16 involve code owned by other parts (`simulator/`, `detection-alert/`). They're recorded here rather than changed.
 
@@ -133,7 +139,7 @@ The last column is the result on 2026-11-28. Broker rows were run against a nati
 |---|---|---|---|
 | ACL least privilege (AC-3/6) | `./mvnw -q test -Dtest='BrokerAclValidator*Test,PartDPipelineIntegrationTest'` | All pass; the ACL tests load the real `config/acl.conf` | Pass |
 | Input validation, rollback (SI-10, SC-24) | `./mvnw -q test -Dtest='CsvImporter*Test,EventStoreEdgeCaseTest'` | All pass | Pass |
-| Full suite and coverage (SA-11) | `./mvnw clean verify` | 106 tests pass; report in `target/site/jacoco/index.html` | Pass |
+| Full suite and coverage (SA-11) | `./mvnw clean verify` | 132 tests pass; report in `target/site/jacoco/index.html` | Pass |
 | No anonymous access (IA-2) | `grep -n allow_anonymous config/*.conf` | `allow_anonymous false` in both configs | Pass |
 | | `mosquitto_sub -h localhost -p 1883 -t '#'` | Connection refused: not authorised | Pass on 1883 and on 8883 over TLS (D-N-08); wrong password also refused (D-N-15) |
 | ACL at runtime (AC-3) | `mosquitto_sub -h localhost -u simulator -P <pw> -t 'sensors/#'` | Subscription denied (simulator is write-only) | Not run |
