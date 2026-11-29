@@ -45,7 +45,7 @@ The missed EventStoreMain lines are the usage and unknown-command branches, whic
 | DEFECT-2 | BrokerAclValidator | `topicMatches` failed for a bare `#` and for filters that mix both wildcards, like `sensors/+/#`. A `null` topic threw a NullPointerException. | Fixed: matching now compares one level at a time, and a null user or topic is denied. |
 | DEFECT-3 | EventStore | When `insertReadingsBatch` / `insertScoresBatch` failed partway, they did not roll back. The `setAutoCommit(true)` in `finally` then committed the rows that came before the bad one. | Fixed: roll back on `SQLException`, then rethrow. |
 | DEFECT-4 | CsvImporter | `importAlerts` / `importScores` inserted one row at a time, so a malformed row partway through left a partial import. | Fixed: the whole file is parsed first, then inserted (scores go in as one batch). |
-| DEFECT-5 | EventStoreMain | The usage text says `summary [db_path]` and `recent-alerts [limit] [db_path]` take optional args, but `args.length < 2` makes `summary` or `recent-alerts` with no args print usage and exit. | Documented only (needs a CLI argument rework; README examples always pass the db path). |
+| DEFECT-5 | EventStoreMain | The usage text says `summary [db_path]` and `recent-alerts [limit] [db_path]` take optional args, but `args.length < 2` makes `summary` or `recent-alerts` with no args print usage and exit. | **Fixed**: require only the command name; default db is `events.db`. Covered by `EventStoreMainTest#summaryAndRecentAlertsWithNoArgsUseDefaultDb`. |
 
 ## Observations (not changed)
 

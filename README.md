@@ -112,16 +112,26 @@ MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
   -Dexec.args="simulator/src/main/resources/simulator.properties"
 
 # Event store CLI (Part D). `compile` is needed on a fresh clone, otherwise exec:java
-# cannot find the class. Always pass the db path (events.db is git-ignored).
+# cannot find the class. Default db path is events.db (git-ignored).
 ./mvnw -q compile exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.store.EventStoreMain" \
-  -Dexec.args="summary events.db"
+  -Dexec.args="summary"
 ```
 
-Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`. `import-readings` expects AI4I-style columns (`Air temperature [K]`, ...) or snake_case ones (`air_temp_k`, `process_temp_k`, `rotational_speed_rpm`, `torque_nm`, `tool_wear_min`).
+Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`. `summary` and `recent-alerts` work with no extra args (db defaults to `events.db`; alert limit defaults to 10). `import-readings` expects AI4I-style columns (`Air temperature [K]`, ...) or snake_case ones (`air_temp_k`, `process_temp_k`, `rotational_speed_rpm`, `torque_nm`, `tool_wear_min`).
+
+### Dashboard (Node-RED)
+
+The live UI at http://localhost:1880/ui routes MQTT by **topic** (not by guessing payload fields):
+
+- `sensors/+/telemetry` → process-temp gauge and sensor-trend chart
+- `forecasts/+` → forecast lines only (never Alert History, anomaly-score points, or toasts)
+- `alerts/#` → Alert History + anomaly-score chart; toasts only for `WARNING` / `CRITICAL` (not `SAFE`)
+
+Broker username/password live only in `dashboard/flows_cred.json` (node id `mhd-broker-cfg`). `settings.js` sets `credentialSecret: false` so that plaintext file is accepted. The broker client id is left empty so Node-RED auto-generates one (avoids clashing with a fixed `dashboard` id). Topic-routing checks: `node dashboard/test-routing.js`.
 
 ### Dashboard demo data
 
-The dashboard (http://localhost:1880/ui) shows only real MQTT data by default. `dashboard/flows.json` still contains two demo-data generators, "Sim telemetry 2Hz" and "Sim alert 5s", but they are disabled (`"d": true`). To turn them back on for a demo without the broker:
+The dashboard shows only real MQTT data by default. `dashboard/flows.json` still contains two demo-data generators, "Sim telemetry 2Hz" and "Sim alert 5s", but they are disabled (`"d": true`). To turn them back on for a demo without the broker:
 
 - In the Node-RED editor (http://localhost:1880): double-click each node, switch the **Enabled** toggle on (bottom left of the edit dialog), click **Done**, then **Deploy**. Note: `docker-compose.yml` mounts `flows.json` read-only, so Node-RED cannot save this change to the file (Deploy may report a save error, and the change is lost on restart). Use the next option for a lasting change.
 - Or remove the `"d": true` line from both nodes in `dashboard/flows.json` and restart the dashboard container.

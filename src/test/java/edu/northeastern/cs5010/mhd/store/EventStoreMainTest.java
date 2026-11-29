@@ -77,4 +77,39 @@ class EventStoreMainTest {
         assertTrue(text.contains("(no scores)"));
         assertTrue(text.contains("(no alerts)"));
     }
+
+    /**
+     * DEFECT-5: usage allows {@code summary} / {@code recent-alerts} with no extra
+     * args (default db {@code events.db}, default alert limit 10).
+     */
+    @Test
+    void summaryAndRecentAlertsWithNoArgsUseDefaultDb() throws Exception {
+        Path defaultDb = Path.of("events.db");
+        deleteSqliteFiles(defaultDb);
+        try {
+            try (EventStore store = new EventStore(defaultDb.toString())) {
+                assertEquals(0, store.getReadingCount());
+            }
+            out.reset();
+            EventStoreMain.main(new String[]{"summary"});
+            String summaryText = out.toString();
+            assertTrue(summaryText.contains("=== Event Store Summary ==="));
+            assertTrue(summaryText.contains("Readings: 0"));
+            assertTrue(summaryText.contains("Alerts:   0"));
+
+            out.reset();
+            EventStoreMain.main(new String[]{"recent-alerts"});
+            String alertsText = out.toString();
+            assertTrue(alertsText.contains("=== Last 10 Alerts ==="));
+            assertTrue(alertsText.contains("(no alerts)"));
+        } finally {
+            deleteSqliteFiles(defaultDb);
+        }
+    }
+
+    private static void deleteSqliteFiles(Path dbPath) throws Exception {
+        Files.deleteIfExists(dbPath);
+        Files.deleteIfExists(Path.of(dbPath + "-wal"));
+        Files.deleteIfExists(Path.of(dbPath + "-shm"));
+    }
 }
