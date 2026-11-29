@@ -62,42 +62,38 @@ JMSH-teamwork/
   training/            ML model training & evaluation (Part B)
   data/                Electric Motor Temperature dataset (download separately)
   src/                 Event store, security, dashboard data provider (Part D)
-  docker-compose.yml   Full-stack orchestration
+  docs/                Part D threat model and testing notes
+  .github/workflows/   CI (root Maven build + JaCoCo report)
+  docker-compose.yml   Full-stack orchestration (docker-compose.tls.yml adds TLS)
 ```
 
 ## Setup and Run
 
-**Prerequisites:** Java 17+, Maven (wrapper included), Docker
+**Prerequisites**
+
+- **JDK 17 or newer** (CI builds with Temurin 17)
+- **Maven 3.9+** for `simulator/`. The root project and `detection-alert/` include the Maven wrapper (`./mvnw`), which downloads Maven on first use.
+- **Docker** with Compose v2 (`docker compose`) for the full stack
+- **Mosquitto tools** for `mosquitto_passwd` (macOS: `brew install mosquitto`; Ubuntu/Debian: `sudo apt install mosquitto`)
+- **OpenSSL**, only for the optional TLS listener
+
+Run every command from the repository root unless a `cd` is shown. The scripts use paths relative to the root (for example `config/pwfile`).
 
 ```bash
-# Clone
+# 1. Clone
 git clone https://github.com/HaotianZhu296/JMSH-teamwork.git
 cd JMSH-teamwork
 
-# Generate MQTT broker passwords (requires mosquitto_passwd)
+# 2. Create the broker password file config/pwfile (git-ignored, needs mosquitto_passwd).
+#    docker-compose.yml mounts this file, so create it before `docker compose up`.
 ./config/generate-passwords.sh
 
-# Download the Electric Motor Temperature dataset from Kaggle
-# Place measures_v2.csv in data/
+# 3. Download the Electric Motor Temperature dataset from Kaggle
+#    and put measures_v2.csv in data/ (data/*.csv is git-ignored)
+mkdir -p data
 
-# Start all services (broker, dashboard, detection, simulator)
+# 4. Start all services (broker, dashboard, detection, simulator)
 docker compose up -d --build
-
-# Or run the simulator locally instead of in Docker:
-cd simulator
-mvn clean compile
-MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
-  mvn -q exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator"
-
-# Run event store CLI (import/query readings, scores, alerts)
-cd ..
-./mvnw -q exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.store.EventStoreMain" \
-  -Dexec.args="summary events.db"
-
-# Run all tests
-./mvnw clean test              # root module (Part D event store, security)
-cd simulator && mvn clean test && cd ..   # simulator (Part A)
-cd detection-alert && ./mvnw clean test && cd ..  # detection-alert (Part C, needs MQTT broker running)
 
 # Stop all services
 docker compose down
@@ -105,12 +101,91 @@ docker compose down
 
 The broker requires authentication. Run `generate-passwords.sh` before `docker compose up`.
 
+**Run parts locally (without Docker)**
+
+```bash
+# Simulator (needs a broker on localhost:1883 and data/measures_v2.csv).
+# Run from the root and pass the config file: the default path config/simulator.properties does not exist.
+MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
+  mvn -q -f simulator/pom.xml compile exec:java \
+  -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator" \
+  -Dexec.args="simulator/src/main/resources/simulator.properties"
+
+# Event store CLI (Part D). `compile` is needed on a fresh clone, otherwise exec:java
+# cannot find the class. Always pass the db path (events.db is git-ignored).
+./mvnw -q compile exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.store.EventStoreMain" \
+  -Dexec.args="summary events.db"
+```
+
+Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`. `import-readings` expects AI4I-style columns (`Air temperature [K]`, ...) or snake_case ones (`air_temp_k`, `process_temp_k`, `rotational_speed_rpm`, `torque_nm`, `tool_wear_min`).
+
+### Dashboard demo data
+
+The dashboard (http://localhost:1880/ui) shows only real MQTT data by default. `dashboard/flows.json` still contains two demo-data generators, "Sim telemetry 2Hz" and "Sim alert 5s", but they are disabled (`"d": true`). To turn them back on for a demo without the broker:
+
+- In the Node-RED editor (http://localhost:1880): double-click each node, switch the **Enabled** toggle on (bottom left of the edit dialog), click **Done**, then **Deploy**. Note: `docker-compose.yml` mounts `flows.json` read-only, so Node-RED cannot save this change to the file (Deploy may report a save error, and the change is lost on restart). Use the next option for a lasting change.
+- Or remove the `"d": true` line from both nodes in `dashboard/flows.json` and restart the dashboard container.
+
+When enabled, the generators send random `motor-01`/`motor-02` data that is mixed with real broker data in the same view.
+
+### Enabling TLS
+
+The default `docker compose up` runs plain MQTT on 1883 and needs no certificates. To add the TLS listener on 8883:
+
+```bash
+# 1. Generate a self-signed CA + server cert into config/certs/ (git-ignored)
+#    SAN covers localhost, mosquitto and 127.0.0.1; FORCE=1 regenerates
+./config/generate-certs.sh
+
+# 2. Start with the TLS override (uses config/mosquitto-tls.conf)
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+# 3. Test a TLS connection from the host (same username/password and ACLs as 1883)
+mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 \
+  -u dashboard -P <dashboard-password> -t '#' -v
+```
+
+- 8883 uses TLS 1.2+, server-side certificates only (`require_certificate false`); clients still log in with username/password.
+- 1883 stays open (with auth and ACLs) as the internal/dev fallback, so the simulator and detection-alert services keep using `tcp://mosquitto:1883` on the docker network without code changes.
+- Never commit anything in `config/certs/` (keys are ignored via `.gitignore`).
+
+#### Testing the broker without Docker
+
+With a native Mosquitto (e.g. `brew install mosquitto`), run the TLS config from a temp folder. `sed` rewrites the container paths to that folder:
+
+```bash
+./config/generate-passwords.sh && ./config/generate-certs.sh
+T=$(mktemp -d); mkdir "$T/data"
+cp config/acl.conf config/pwfile "$T/" && cp -r config/certs "$T/certs"
+chmod 600 "$T/acl.conf" "$T/pwfile"   # avoids Mosquitto 2.1 permission warnings
+sed -e "s#/mosquitto/config#$T#" -e "s#/mosquitto/certs#$T/certs#" -e "s#/mosquitto/data#$T/data#" \
+  config/mosquitto-tls.conf > "$T/mosquitto.conf"
+mosquitto -c "$T/mosquitto.conf"      # Ctrl+C to stop; on Homebrew: /opt/homebrew/sbin/mosquitto
+```
+
+In a second terminal (passwords are the dev defaults from `generate-passwords.sh`):
+
+```bash
+# Anonymous client -> "Connection Refused: not authorised"
+mosquitto_sub -h localhost -p 1883 -t '#' -C 1
+# ACL: simulator may not publish alerts -> the dashboard subscriber times out with nothing
+mosquitto_sub -h localhost -u dashboard -P <dashboard-pw> -t 'alerts/#' -C 1 -W 5 &
+mosquitto_pub -h localhost -u simulator -P <simulator-pw> -t alerts/m1 -m test
+# TLS with the project CA -> the message is received
+mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 -u dashboard -P <dashboard-pw> -t 'alerts/#' -C 1 -W 5 &
+mosquitto_pub --cafile config/certs/ca.crt -h localhost -p 8883 -u detector -P <detector-pw> -t alerts/m1 -m test
+# Certificate check -> "Verify return code: 0 (ok)"
+openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt </dev/null
+```
+
+Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; the compose image (`eclipse-mosquitto:2.0`) is unaffected.
+
 ## Progress So Far
 
 | Functional Requirement (from Phase 1) | Status | Notes |
 |---|---|---|
 | FR-1: Sensor simulator publishes dataset records as JSON over MQTT | Done | |
-| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS planned for Phase 3 |
+| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS available on 8883 via `docker-compose.tls.yml` (see [Enabling TLS](#enabling-tls)); threat model and NIST control mapping in [docs/part-d-threat-model.md](docs/part-d-threat-model.md) |
 | FR-3: Detection service subscribes and validates messages | Done | |
 | FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Done | |
 | FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Deterministic placeholder model |
@@ -122,19 +197,39 @@ The broker requires authentication. Run `generate-passwords.sh` before `docker c
 
 **Working end to end:** Simulator → MQTT broker → detection service → alert publishing → dashboard.
 
-## Testing So Far
+## Testing
+
+![CI](https://github.com/HaotianZhu296/JMSH-teamwork/actions/workflows/ci.yml/badge.svg)
+
+```bash
+# Root module (Part D): compile, run all tests, write the JaCoCo report
+./mvnw clean verify            # or: mvn clean verify
+# Coverage report: open target/site/jacoco/index.html in a browser (also jacoco.xml / jacoco.csv)
+
+# Simulator (Part A)
+mvn -f simulator/pom.xml clean test
+
+# Detection-alert (Part C). Create data/ first: its SQLite database lives in
+# detection-alert/data/ and the context-load test fails if the folder is missing.
+mkdir -p detection-alert/data
+cd detection-alert && ./mvnw clean test && cd ..
+```
+
+**Continuous integration:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `mvn -B clean verify` for the root module on every push and pull request (Ubuntu, Temurin JDK 17) and uploads `target/site/jacoco` as the `jacoco-report` artifact. The simulator, training and detection-alert builds are not in CI yet; each part can add its own job.
+
+**Current results:**
 
 - **Framework:** JUnit 5 with JaCoCo coverage
-- **Root module (Part D):** 34 tests — EventStore, CsvImporter, BrokerAclValidator, DashboardDataProvider
+- **Root module (Part D):** 106 tests, all passing — EventStore, CsvImporter, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 97.3% line (429/441), 89.6% branch (112/125). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
 - **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
-- **Total: 62 tests, all passing**
+- **Total: 134 tests, all passing**
 
 ## Next Steps (Phase 3)
 
 - Build offline evaluation runner with confusion matrix reporting against performance targets
-- Add TLS encryption to the MQTT broker (auth and ACLs already in place)
-- Complete NIST SP 800-82 threat model and control mapping
+- Move internal services from 1883 to the TLS listener (8883). No code changes are needed: in a test, the simulator, detection-alert and the forecast service connected to `ssl://localhost:8883` when the JVM trusted our CA (a PKCS12 truststore built with `keytool` from `config/certs/ca.crt`, passed via `-Djavax.net.ssl.trustStore`/`-Djavax.net.ssl.trustStorePassword` or `JAVA_TOOL_OPTIONS`) and the broker URL was set to `ssl://host:8883` (simulator `mqtt.broker`, detection-alert `MQTT_BROKER_URL`). Still missing is the deployment config: creating and mounting the truststore and setting the JVM options in the Dockerfiles/compose
+- NIST SP 800-82 threat model and control mapping: first version done, see [docs/part-d-threat-model.md](docs/part-d-threat-model.md); next, close the gaps it lists (plaintext 1883, committed default passwords, no dashboard auth)
 - Run two optimization rounds with before/after metrics
 - Validate detection latency (≤ 2 s) and end-to-end latency (≤ 5 s) under load
 
