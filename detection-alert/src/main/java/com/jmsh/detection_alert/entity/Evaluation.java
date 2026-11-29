@@ -39,6 +39,9 @@ public class Evaluation extends BaseEntity {
     @Column(name = "tool_wear", nullable = false)
     private double toolWear;
 
+    @Column(name = "model_score")
+    private Double modelScore;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "alert_status", nullable = false)
     private AlertStatus alertStatus;

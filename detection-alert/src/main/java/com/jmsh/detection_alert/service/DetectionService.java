@@ -1,5 +1,6 @@
 package com.jmsh.detection_alert.service;
 
+import com.jmsh.detection_alert.anomaly.FailureRiskScorer;
 import com.jmsh.detection_alert.domain.AlertStatus;
 import com.jmsh.detection_alert.dto.EvaluationReturn;
 import com.jmsh.detection_alert.dto.SensorReading;
@@ -36,12 +37,8 @@ public class DetectionService {
     private double warningToolWear;
     @Value("${thresholds.toolWear.critical}")
     private double criticalToolWear;
-    @Value("${thresholds.warningScore}")
-    private double warningScore;
-    @Value("${thresholds.criticalScore}")
-    private double criticalScore;
-
     private final EvaluationRepository evaluationRepository;
+    private final FailureRiskScorer failureRiskScorer;
 
     /**
      * Processes a sensor reading by evaluating it against thresholds and a predictive model, saving the evaluation to the database, and returning an EvaluationReturn object with the results.
@@ -50,10 +47,10 @@ public class DetectionService {
      */
     public EvaluationReturn processSensorReading(SensorReading sensorReading) {
         ThresholdEvaluation thresholdEvaluation = evaluateThresholds(sensorReading);
-        double modelScore = calculateModelScore(sensorReading);
+        double modelScore = failureRiskScorer.probability(sensorReading);
         AlertStatus modelStatus = statusForScore(modelScore);
         if(modelStatus != AlertStatus.SAFE) {
-            thresholdEvaluation.reasons().add("Predictive model indicates a potential issue");
+            thresholdEvaluation.reasons().add("Trained model detected elevated failure likelihood");
         }
         AlertStatus alertStatus = highestSeverity(thresholdEvaluation.status(), modelStatus);
 
@@ -65,6 +62,7 @@ public class DetectionService {
                 .rotationalSpeed(sensorReading.rotationalSpeed())
                 .torque(sensorReading.torque())
                 .toolWear(sensorReading.toolWear())
+                .modelScore(modelScore)
                 .alertStatus(alertStatus)
                 .reasons(thresholdEvaluation.reasons())
                 .build();
@@ -132,24 +130,8 @@ public class DetectionService {
         return new ThresholdEvaluation(status, reasons);
     }
 
-    /**
-     * Temporary deterministic stand-in for the call to the predictive model.
-     * The result is a risk score in the range [0, 1].
-     * Divisors calibrated for the Electric Motor Temperature dataset ranges.
-     */
-    private double calculateModelScore(SensorReading reading) {
-        double score = (reading.processTemperature() / 120
-                + reading.rotationalSpeed() / 6000
-                + reading.torque() / 1.5) / 3;
-
-        return Math.max(0, Math.min(1, score));
-    }
-
     private AlertStatus statusForScore(double score) {
-        if (score >= criticalScore) {
-            return AlertStatus.CRITICAL;
-        }
-        if (score >= warningScore) {
+        if (score >= failureRiskScorer.warningThreshold()) {
             return AlertStatus.WARNING;
         }
         return AlertStatus.SAFE;

@@ -37,7 +37,7 @@ A real-time thermal anomaly detection system for industrial machines. The system
                                └──────────────┘ └──────────────┘
 ```
 
-Sensor readings flow left-to-right through the MQTT broker. The detection service evaluates each reading against rule-based thresholds and a predictive model, then publishes alerts back to the broker. The forecast service (Part B, `training/`) keeps a rolling 61-reading history per machine and publishes 1/5/10/30/60 s temperature forecasts to `forecasts/{machineId}`. The dashboard subscribes to telemetry, alert and forecast topics for live visualization. The event store (`EventStoreMain ingest`) subscribes as `eventstore` and persists readings, scores and alerts in SQLite for offline analysis. All six run as services in `docker-compose.yml`.
+Sensor readings flow left-to-right through the MQTT broker. The detection service evaluates each reading against rule-based thresholds and an AI4I-trained classifier, then publishes alerts back to the broker. The classifier estimates the AI4I `Machine failure` label from the current reading; it is not a calibrated forecast or field-safety guarantee. The forecast service (Part B, `training/`) keeps a rolling 61-reading history per machine and publishes 1/5/10/30/60 s temperature forecasts to `forecasts/{machineId}`. The dashboard subscribes to telemetry, alert and forecast topics for live visualization. The event store (`EventStoreMain ingest`) subscribes as `eventstore` and persists readings, scores and alerts in SQLite for offline analysis. All six run as services in `docker-compose.yml`.
 
 ## Performance and Detection Targets
 
