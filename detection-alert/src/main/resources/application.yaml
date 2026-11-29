@@ -33,13 +33,13 @@ thresholds:
     warning: 4000.0
     critical: 5500.0
   torque:
-    warning: 0.8
-    critical: 1.0
+    warning: 60.0
+    critical: 70.0
   toolWear:
     warning: 50.0
     critical: 75.0
-  warningScore: 0.65
-  criticalScore: 0.85
+failure-model:
+  enabled: true
 
 # TODO: temporarily added, not fully tested — targets pending offline evaluation
 performance-targets:
