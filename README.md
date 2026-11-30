@@ -321,7 +321,7 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 - **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (593/629), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
 - **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
-- **Training / forecast (Part B):** 32 tests — ForecastPipeline, FullTrainingWindows, PublishedModels, ForecastDiagnostics, ForecastDeployment. All 32 pass with the installed anomaly bundle and `-Dmotor.anomaly.integration=true`; the normal command executes 31 and skips the one artifact-dependent test.
+- **Training / forecast (Part B):** 33 cases — 32 native/artifact tests plus an opt-in external MQTT test. With `-Dmotor.anomaly.integration=true`, 32 run and the external MQTT case is skipped. Without either opt-in property, 31 run. The separate [Forecast runtime CI](.github/workflows/forecast.yml) builds and starts the real Docker image, verifies 128 MQTT responses, and checks Dashboard topic routing; it excludes only the macOS-native GRU test on Linux.
 - The other module counts above are from the preceding full-stack QA run; the latest forecast-only changes were verified separately.
 
 ## Next Steps (Phase 3)

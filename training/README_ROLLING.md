@@ -51,7 +51,21 @@ After installation, verify the actual anomaly weights together with the regular 
 ./scripts/mvn.sh -Dmotor.anomaly.integration=true test
 ```
 
-The integration test verifies file hashes, loads Isolation Forest and all five GBDTs, and checks non-null anomaly fields for the included 61-reading fixture. Without the system property, that one artifact-dependent test is skipped.
+The integration test verifies file hashes, loads Isolation Forest and all five GBDTs, and checks non-null anomaly fields for the included 61-reading fixture. Without the system property, that one artifact-dependent test is skipped. The external MQTT test below is separately opt-in.
+
+### Verify a running service without the full dataset
+
+With Mosquitto and the forecast process running, set `SIM_MQTT_USERNAME` / `SIM_MQTT_PASSWORD` and `DASH_MQTT_USERNAME` / `DASH_MQTT_PASSWORD` for that broker, then run from `training/`:
+
+```bash
+./scripts/mvn.sh -B -Dtest=ForecastMqttIntegrationTest \
+  -Dmotor.mqtt.integration=true \
+  -Dmotor.mqtt.broker=tcp://127.0.0.1:1883 test
+```
+
+This test uses unique machine IDs and the committed Profile 79 fixture. It checks 128 actual responses for warmup, per-machine isolation, five predictions matching the saved expected values, non-null anomaly results, rolling target times and invalid/gap/Profile resets. It sends packets immediately while retaining the fixture's 1 Hz measurement timestamps. The final protocol-transition messages reuse measured values solely to test buffering, not accuracy. Responses are written to `target/mqtt-integration-trace.jsonl`, including partial traces if an assertion fails.
+
+The repository's `Forecast runtime` GitHub Actions workflow performs this check against the real Linux Docker image. It starts only Mosquitto and forecast, then checks Dashboard topic routing. It does not claim full simulator/detection/event-store or visible Dashboard acceptance.
 
 After the broker and forecast service are running, dataset-backed tools are available:
 

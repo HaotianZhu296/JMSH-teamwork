@@ -77,7 +77,9 @@ For the MQTT service's Isolation Forest output, install the separate trained ano
 ./scripts/mvn.sh -Dmotor.anomaly.integration=true test
 ```
 
-This runs 32 tests, including real anomaly-model loading and accelerated replay with measurement timestamps. Without the property, the anomaly artifact test is skipped (31 executed). [MQTT setup](README_ROLLING.md) uses the broker's `forecaster` account and documents the shared timestamp contract. The Docker build installs the anomaly bundle automatically; it is not needed for `MotorPredictMain`.
+The suite contains 33 cases. This command executes 32, including real anomaly-model loading and accelerated replay with measurement timestamps; the external MQTT case is skipped until explicitly enabled. Without the property, the anomaly artifact case is also skipped (31 executed). [MQTT setup](README_ROLLING.md) uses the broker's `forecaster` account and documents the shared timestamp contract. The Docker build installs the anomaly bundle automatically; it is not needed for `MotorPredictMain`.
+
+The [Forecast runtime workflow](../.github/workflows/forecast.yml) verifies the published artifacts, builds the actual forecast Docker image, starts Mosquitto and the forecast service, and runs the external MQTT case against the included 61-reading fixture. That case checks 128 responses, two machines, all five saved-model predictions and real anomaly fields without the full CSV. Linux CI excludes only the native GRU training/reload test because its configured backend targets macOS ARM; that test remains enabled in the normal native suite.
 
 The dataset, original sampled-window manifests and unselected candidate model binaries are separate training inputs. To recreate the baseline before expanded training:
 
