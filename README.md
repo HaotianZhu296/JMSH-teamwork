@@ -117,7 +117,7 @@ The broker requires authentication. Run `generate-passwords.sh` before `docker c
 
 The forecast service logs in as **`forecaster`** / `forecast_pass_2024` (set with `FORECAST_MQTT_USERNAME` / `FORECAST_MQTT_PASSWORD` in compose). That is the account in `config/acl.conf` and `generate-passwords.sh`. The examples in `training/README_ROLLING.md` use a user named `forecast`, which has no ACL entry in this repo: with it the broker silently drops the subscription and the forecast publishes. The legacy anomaly bundle (`legacy.models.directory`) is not in the repo, so `anomalyScore` / `statisticalAnomaly` are always `null` in forecasts.
 
-The forecast model needs readings exactly 1 s apart (±250 ms, `timestamp.tolerance.ms`), and the simulator stamps messages with wall-clock time. A faster `sim.interval` therefore resets the forecast history on every message and forecasts stay `WARMING_UP`. Alerts and stored rows still work at any interval.
+The forecast model needs readings exactly 1 s apart (±250 ms, `timestamp.tolerance.ms`). The simulator puts the dataset's own clock in `timestampMs` (exactly 1000 ms per message with the default stride, at any `sim.interval`) and the real publish time in `publishedAtMs`, so forecasts also work with a faster `sim.interval` (checked at `sim.interval=100`: the history reaches 61 readings and the status becomes `READY`). With `sim.timestamp_mode=wallclock` the old behaviour returns: below about 750 ms between messages the forecast history is reset on every message and forecasts stay `WARMING_UP`. Alerts and stored rows work at any interval.
 
 Check what the event store has written:
 
@@ -156,11 +156,12 @@ colima stop
 
 ```bash
 # Simulator (needs a broker on localhost:1883 and data/measures_v2.csv).
-# Run from the root and pass the config file: the default path config/simulator.properties does not exist.
+# Without a file argument it uses the settings packaged in the program (simulator.properties); to use
+# your own file add -Dexec.args="path/to/your.properties". If the broker is not up yet it keeps
+# retrying the first connection for up to 60 s. Details: simulator/README.md
 MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
   mvn -q -f simulator/pom.xml compile exec:java \
-  -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator" \
-  -Dexec.args="simulator/src/main/resources/simulator.properties"
+  -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator"
 
 # Event store CLI (Part D). `compile` is needed on a fresh clone, otherwise exec:java
 # cannot find the class. Default db path is events.db (git-ignored).
@@ -319,10 +320,10 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 
 - **Framework:** JUnit 5 with JaCoCo coverage
 - **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (593/629), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
-- **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
+- **Simulator (Part A):** 55 tests (1 skipped) — MotorDataReader, OverheatScenario, ScenarioRecorder, SensorSimulator, TelemetryCsv, TelemetryJson, ConnectRetry, TimestampMode, settings and paths, shared split file
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
 - **Training / forecast (Part B):** 26 tests — ForecastPipeline, FullTrainingWindows, PublishedModels, ForecastDiagnostics (`cd training && ./scripts/mvn.sh test`)
-- **Total: 187 tests, all passing** (133 + 24 + 4 + 26)
+- **Total: 218 tests, all passing** (133 + 55 + 4 + 26)
 
 ## Next Steps (Phase 3)
 
