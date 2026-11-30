@@ -46,6 +46,7 @@ public class DetectionService {
      * @return EvaluationReturn containing the machine ID, sensor type, model score, rule-based status, overall alert status, and reasons for the alert status.
      */
     public EvaluationReturn processSensorReading(SensorReading sensorReading) {
+        System.out.println("Processing sensor reading: " + sensorReading);
         ThresholdEvaluation thresholdEvaluation = evaluateThresholds(sensorReading);
         double modelScore = failureRiskScorer.probability(sensorReading);
         AlertStatus modelStatus = statusForScore(modelScore);

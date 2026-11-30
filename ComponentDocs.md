@@ -26,65 +26,6 @@ persists every evaluation, including SAFE readings, in its database. The event
 store is a separate consumer and database for later queries; it stores telemetry
 and non-SAFE alerts, but ignores forecast messages.
 
-## Setup and run
-
-### Prerequisites
-
-- Docker with Compose v2 (`docker compose`)
-- The Electric Motor Temperature dataset CSV from Kaggle, saved as
-  `data/measures_v2.csv`
-
-No host Java or Mosquitto installation is needed; the application services and
-password-file utility run in Docker. The CSV and generated broker password file
-are local inputs and are not committed. The AI4I failure-classifier dataset and
-trained model artifacts are already in `detection-alert`.
-
-### Start the complete stack
-
-Run from the repository root:
-
-```bash
-# Create local data directory and put measures_v2.csv there.
-mkdir -p data
-
-# Generate config/pwfile with the matching Mosquitto Docker image.
-# These credentials are for local development; change them before deployment.
-docker run --rm --user "$(id -u):$(id -g)" \
-  --entrypoint sh \
-  -v "$PWD/config:/config" \
-  eclipse-mosquitto:2.1.4-alpine \
-  -c 'mosquitto_passwd -c -b /config/pwfile simulator sim_pass_2024 &&
-      mosquitto_passwd -b /config/pwfile detector detect_pass_2024 &&
-      mosquitto_passwd -b /config/pwfile eventstore evt_pass_2024 &&
-      mosquitto_passwd -b /config/pwfile dashboard dash_pass_2024 &&
-      mosquitto_passwd -b /config/pwfile forecaster forecast_pass_2024'
-
-# Build images and start all services.
-docker compose up -d --build
-
-# Check service status and logs.
-docker compose ps
-docker compose logs -f
-```
-
-Open the dashboard at <http://localhost:1880/ui>. The simulator replays profile
-57 at 1 Hz; that profile is about two hours long and eventually reaches warning
-and critical temperatures. The simulator container exits when the replay finishes
-(`restart: "no"`); the other services stay running. The simulator interval can be
-shortened in `simulator/src/main/resources/simulator-docker.properties` for a
-faster demo, then rebuilt with `docker compose up -d --build simulator`.
-
-To inspect stored event-store data:
-
-```bash
-docker exec mhd-event-store java -jar app.jar summary /data/events.db
-docker exec mhd-event-store java -jar app.jar recent-alerts 5 /data/events.db
-```
-
-Stop the services with `docker compose down`. This preserves named volumes.
-`docker compose down -v` also deletes the databases and broker persistence volumes.
-Change the development passwords before using the stack outside a local demo.
-
 ## Components
 
 ### 1. Dataset and simulator (Part A)
