@@ -28,13 +28,19 @@ class BrokerAclValidatorTest {
                     topic read sensors/#
                     topic write alerts/#
 
+                    user forecaster
+                    topic read sensors/#
+                    topic write forecasts/+
+
                     user eventstore
                     topic read alerts/#
                     topic read sensors/#
+                    topic read forecasts/#
 
                     user dashboard
                     topic read sensors/#
                     topic read alerts/#
+                    topic read forecasts/#
                     """);
             validator.loadAclFile(temp);
             Files.deleteIfExists(temp);
@@ -77,15 +83,26 @@ class BrokerAclValidatorTest {
     void dashboardReadOnlyAccess() {
         assertTrue(validator.canSubscribe("dashboard", "sensors/m1/telemetry"));
         assertTrue(validator.canSubscribe("dashboard", "alerts/m1"));
+        assertTrue(validator.canSubscribe("dashboard", "forecasts/m1"));
         assertFalse(validator.canPublish("dashboard", "sensors/m1/telemetry"));
         assertFalse(validator.canPublish("dashboard", "alerts/m1"));
+        assertFalse(validator.canPublish("dashboard", "forecasts/m1"));
     }
 
     @Test
     void eventstoreCanReadAlertsAndSensors() {
         assertTrue(validator.canSubscribe("eventstore", "alerts/m1"));
         assertTrue(validator.canSubscribe("eventstore", "sensors/m1/telemetry"));
+        assertTrue(validator.canSubscribe("eventstore", "forecasts/m1"));
         assertFalse(validator.canPublish("eventstore", "alerts/m1"));
+    }
+
+    @Test
+    void forecasterCanReadSensorsAndWriteForecasts() {
+        assertTrue(validator.canSubscribe("forecaster", "sensors/m1/telemetry"));
+        assertTrue(validator.canPublish("forecaster", "forecasts/m1"));
+        assertFalse(validator.canPublish("forecaster", "alerts/m1"));
+        assertFalse(validator.canSubscribe("forecaster", "alerts/m1"));
     }
 
     @Test

@@ -1,6 +1,7 @@
 services:
   mosquitto:
-    image: eclipse-mosquitto:2.0
+    # 2.1.4-alpine: accepts Homebrew 2.1 pwfile hashes ($7$1000$…). Tags 2/2.0/latest are still 2.0.23.
+    image: eclipse-mosquitto:2.1.4-alpine
     container_name: mhd-mosquitto
     ports:
       - "1883:1883"
@@ -51,10 +52,36 @@ services:
       - detection-alert-data:/app/data
     restart: unless-stopped
 
+  forecast:
+    build:
+      context: ./training
+    container_name: mhd-forecast
+    environment:
+      # acl.conf / generate-passwords.sh name this account "forecaster"
+      # (training/README_ROLLING.md examples use "forecast", which has no ACL entry).
+      FORECAST_MQTT_USERNAME: forecaster
+      FORECAST_MQTT_PASSWORD: forecast_pass_2024
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  event-store:
+    build:
+      context: .
+    container_name: mhd-event-store
+    environment:
+      MQTT_PASSWORD: evt_pass_2024
+    depends_on:
+      - mosquitto
+    volumes:
+      - event-store-data:/data
+    restart: unless-stopped
+
 volumes:
   mosquitto-data:
   mosquitto-log:
   detection-alert-data:
+  event-store-data:
 
 networks:
   default:

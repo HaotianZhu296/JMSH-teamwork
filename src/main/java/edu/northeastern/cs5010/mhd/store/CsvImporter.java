@@ -17,6 +17,9 @@ import java.util.List;
 
 public class CsvImporter {
 
+    private static final String DEFAULT_ALERT_MACHINE = "motor-01";
+    private static final String DETECTION_ALERT_DETECTOR = "detection-alert";
+
     private final EventStore store;
 
     public CsvImporter(EventStore store) {
@@ -29,8 +32,24 @@ public class CsvImporter {
         return readings.size();
     }
 
+    // Alerts and scores are parsed completely before anything is inserted, so a
+    // bad row rejects the whole file instead of leaving a partial import
+    // (DEFECT-4 fix; importReadings already worked this way).
     public int importAlerts(Path csvFile) throws IOException, SQLException {
-        int count = 0;
+        return importAlerts(csvFile, DEFAULT_ALERT_MACHINE);
+    }
+
+    /**
+     * Imports alerts from either the classic Part D CSV
+     * ({@code timestamp,machine_id,severity,reason,detector_name}) or a
+     * detection-alert {@code evaluations} export
+     * ({@code created_at,alert_status,reasons,...}). SAFE rows in the export
+     * are skipped. {@code defaultMachineId} is used only when the file has no
+     * {@code machine_id} column.
+     */
+    public int importAlerts(Path csvFile, String defaultMachineId)
+            throws IOException, SQLException {
+        List<AlertRecord> alerts = new ArrayList<>();
         try (Reader reader = bomSkippingReader(csvFile);
              CSVParser parser = CSVFormat.DEFAULT.builder()
                      .setHeader()
@@ -40,21 +59,20 @@ public class CsvImporter {
                      .build()
                      .parse(reader)) {
             for (CSVRecord row : parser) {
-                AlertRecord alert = new AlertRecord(
-                        Long.parseLong(row.get("timestamp")),
-                        row.get("machine_id"),
-                        AlertRecord.Severity.valueOf(row.get("severity").toUpperCase()),
-                        row.get("reason"),
-                        row.get("detector_name"));
-                store.insertAlert(alert);
-                count++;
+                AlertRecord alert = parseAlertRow(row, defaultMachineId);
+                if (alert != null) {
+                    alerts.add(alert);
+                }
             }
         }
-        return count;
+        for (AlertRecord alert : alerts) {
+            store.insertAlert(alert);
+        }
+        return alerts.size();
     }
 
     public int importScores(Path csvFile) throws IOException, SQLException {
-        int count = 0;
+        List<AnomalyScore> scores = new ArrayList<>();
         try (Reader reader = bomSkippingReader(csvFile);
              CSVParser parser = CSVFormat.DEFAULT.builder()
                      .setHeader()
@@ -64,16 +82,15 @@ public class CsvImporter {
                      .build()
                      .parse(reader)) {
             for (CSVRecord row : parser) {
-                AnomalyScore score = new AnomalyScore(
+                scores.add(new AnomalyScore(
                         Long.parseLong(row.get("timestamp")),
                         row.get("machine_id"),
                         Double.parseDouble(row.get("score")),
-                        row.get("model_name"));
-                store.insertScore(score);
-                count++;
+                        row.get("model_name")));
             }
         }
-        return count;
+        store.insertScoresBatch(scores);   // one transaction, rolled back on error
+        return scores.size();
     }
 
     List<SensorReading> parseReadings(Path csvFile, String defaultMachineId)
@@ -92,17 +109,27 @@ public class CsvImporter {
 
             int index = 0;
             for (CSVRecord row : parser) {
-                String machineId = hasColumn(row, "machine_id")
-                        ? row.get("machine_id") : defaultMachineId;
-                long timestamp = hasColumn(row, "timestamp")
-                        ? Long.parseLong(row.get("timestamp"))
-                        : baseTimestamp + index * 1000L;
+                String machineId = firstPresent(row, "machine_id", "machineId");
+                if (machineId == null) {
+                    machineId = defaultMachineId;
+                }
+                long timestamp = parseTimestamp(row, baseTimestamp + index * 1000L);
 
-                double airTemp = getDouble(row, "Air temperature [K]", "air_temp_k");
-                double procTemp = getDouble(row, "Process temperature [K]", "process_temp_k");
-                double rpm = getDouble(row, "Rotational speed [rpm]", "rotational_speed_rpm");
-                double torque = getDouble(row, "Torque [Nm]", "torque_nm");
-                double toolWear = getDouble(row, "Tool wear [min]", "tool_wear_min");
+                // Kelvin names first (AI4I / existing snake_case), then °C aliases
+                // from the detection-alert evaluations export (converted to K).
+                double airTemp = getTempKelvin(row,
+                        new String[]{"Air temperature [K]", "air_temp_k"},
+                        new String[]{"air_temperature", "airTemperature"});
+                double procTemp = getTempKelvin(row,
+                        new String[]{"Process temperature [K]", "process_temp_k"},
+                        new String[]{"process_temperature", "processTemperature"});
+                double rpm = getDouble(row,
+                        "Rotational speed [rpm]", "rotational_speed_rpm",
+                        "rotational_speed", "rotationalSpeed");
+                double torque = getDouble(row,
+                        "Torque [Nm]", "torque_nm", "torque");
+                double toolWear = getDouble(row,
+                        "Tool wear [min]", "tool_wear_min", "tool_wear", "toolWear");
 
                 readings.add(new SensorReading(
                         timestamp, machineId, airTemp, procTemp, rpm, torque, toolWear));
@@ -110,6 +137,83 @@ public class CsvImporter {
             }
         }
         return readings;
+    }
+
+    private AlertRecord parseAlertRow(CSVRecord row, String defaultMachineId) {
+        // Classic Part D format
+        if (hasColumn(row, "severity") && hasColumn(row, "reason")) {
+            return new AlertRecord(
+                    Long.parseLong(row.get("timestamp")),
+                    row.get("machine_id"),
+                    AlertRecord.Severity.valueOf(row.get("severity").toUpperCase()),
+                    row.get("reason"),
+                    row.get("detector_name"));
+        }
+
+        // detection-alert evaluations export
+        if (hasColumn(row, "alert_status")) {
+            String status = row.get("alert_status").trim().toUpperCase();
+            if ("SAFE".equals(status)) {
+                return null; // ignore SAFE
+            }
+            AlertRecord.Severity severity = AlertRecord.Severity.valueOf(status);
+            long timestamp = parseTimestamp(row, System.currentTimeMillis());
+            String machineId = firstPresent(row, "machine_id", "machineId");
+            if (machineId == null) {
+                machineId = defaultMachineId;
+            }
+            String reason = "";
+            if (hasColumn(row, "reasons")) {
+                String raw = row.get("reasons");
+                if (raw != null && !raw.isBlank()) {
+                    reason = String.join("; ", raw.split(";;", -1));
+                }
+            } else if (hasColumn(row, "reason")) {
+                reason = row.get("reason");
+            }
+            return new AlertRecord(
+                    timestamp, machineId, severity, reason, DETECTION_ALERT_DETECTOR);
+        }
+
+        throw new IllegalArgumentException(
+                "Alert CSV needs severity+reason or alert_status columns");
+    }
+
+    /** Prefer Kelvin columns; otherwise treat as °C and convert. */
+    private double getTempKelvin(CSVRecord row, String[] kelvinNames, String[] celsiusNames) {
+        for (String name : kelvinNames) {
+            if (hasColumn(row, name)) {
+                return Double.parseDouble(row.get(name));
+            }
+        }
+        for (String name : celsiusNames) {
+            if (hasColumn(row, name)) {
+                return SensorReading.celsiusToKelvin(Double.parseDouble(row.get(name)));
+            }
+        }
+        throw new IllegalArgumentException(
+                "None of the column names found: "
+                        + String.join(", ", kelvinNames) + ", "
+                        + String.join(", ", celsiusNames));
+    }
+
+    private long parseTimestamp(CSVRecord row, long fallback) {
+        if (hasColumn(row, "timestamp")) {
+            return Long.parseLong(row.get("timestamp"));
+        }
+        if (hasColumn(row, "created_at")) {
+            return Long.parseLong(row.get("created_at"));
+        }
+        return fallback;
+    }
+
+    private String firstPresent(CSVRecord row, String... names) {
+        for (String name : names) {
+            if (hasColumn(row, name)) {
+                return row.get(name);
+            }
+        }
+        return null;
     }
 
     private double getDouble(CSVRecord row, String... names) {

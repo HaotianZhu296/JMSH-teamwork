@@ -2,6 +2,9 @@ package edu.northeastern.cs5010.mhd.model;
 
 public class SensorReading {
 
+    /** Kelvin = Celsius + 273.15. The store keeps AI4I-style Kelvin values. */
+    public static final double CELSIUS_TO_KELVIN = 273.15;
+
     private final long timestamp;
     private final String machineId;
     private final double airTempK;
@@ -30,6 +33,11 @@ public class SensorReading {
     public double getRotationalSpeedRpm() { return rotationalSpeedRpm; }
     public double getTorqueNm() { return torqueNm; }
     public double getToolWearMin() { return toolWearMin; }
+
+    /** Converts a temperature from °C (simulator, detection-alert) to K (this store). */
+    public static double celsiusToKelvin(double celsius) {
+        return celsius + CELSIUS_TO_KELVIN;
+    }
 
     public double getTempDiffK() {
         return processTempK - airTempK;

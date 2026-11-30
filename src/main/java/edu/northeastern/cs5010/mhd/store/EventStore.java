@@ -96,6 +96,11 @@ public class EventStore implements AutoCloseable {
             }
             ps.executeBatch();
             conn.commit();
+        } catch (SQLException e) {
+            // DEFECT-3 fix: undo the partial batch. Without this, setAutoCommit(true)
+            // below would commit the rows inserted before the failing one.
+            conn.rollback();
+            throw e;
         } finally {
             conn.setAutoCommit(true);
         }
@@ -202,6 +207,9 @@ public class EventStore implements AutoCloseable {
             }
             ps.executeBatch();
             conn.commit();
+        } catch (SQLException e) {
+            conn.rollback();   // DEFECT-3 fix, same as insertReadingsBatch
+            throw e;
         } finally {
             conn.setAutoCommit(true);
         }

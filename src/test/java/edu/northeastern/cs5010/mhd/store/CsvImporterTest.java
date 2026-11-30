@@ -1,5 +1,6 @@
 package edu.northeastern.cs5010.mhd.store;
 
+import edu.northeastern.cs5010.mhd.model.AlertRecord;
 import edu.northeastern.cs5010.mhd.model.SensorReading;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -126,4 +127,53 @@ class CsvImporterTest {
         assertEquals(6000L, readings.get(0).getTimestamp());
         Files.deleteIfExists(csv);
     }
+
+    @Test
+    void importReadingsFromDetectionAlertCelsiusExport() throws Exception {
+        // sqlite3 -csv -header … 'select * from evaluations' style (°C columns)
+        Path csv = Files.createTempFile("eval-readings-", ".csv");
+        Files.writeString(csv, """
+                id,created_at,updated_at,air_temperature,process_temperature,\
+                rotational_speed,torque,tool_wear,machine_id,sensor_type,alert_status,reasons
+                1,1700000000000,1700000000001,22.0,65.5,2000.0,35.0,0.0,motor-01,\
+                electric_motor,WARNING,Process temperature rising
+                """);
+        CsvImporter importer = new CsvImporter(store);
+        int count = importer.importReadings(csv, "fallback");
+        assertEquals(1, count);
+
+        SensorReading r = store.getRecentReadings("motor-01", 1).get(0);
+        assertEquals(1_700_000_000_000L, r.getTimestamp());
+        assertEquals(SensorReading.celsiusToKelvin(22.0), r.getAirTempK(), 1e-9);
+        assertEquals(SensorReading.celsiusToKelvin(65.5), r.getProcessTempK(), 1e-9);
+        assertEquals(2000.0, r.getRotationalSpeedRpm(), 1e-9);
+        Files.deleteIfExists(csv);
+    }
+
+    @Test
+    void importAlertsFromDetectionAlertExportSkipsSafe() throws Exception {
+        Path csv = Files.createTempFile("eval-alerts-", ".csv");
+        Files.writeString(csv, """
+                id,created_at,updated_at,air_temperature,process_temperature,\
+                rotational_speed,torque,tool_wear,machine_id,sensor_type,alert_status,reasons
+                1,1000,1001,22.0,30.0,1500,40,0,motor-01,electric_motor,SAFE,
+                2,2000,2001,22.0,80.0,1500,40,0,motor-01,electric_motor,CRITICAL,\
+                Process temperature exceeded the critical threshold;;Torque spike
+                3,3000,3001,22.0,70.0,1500,40,0,motor-01,electric_motor,WARNING,Rising
+                """);
+        CsvImporter importer = new CsvImporter(store);
+        int count = importer.importAlerts(csv);
+        assertEquals(2, count);
+        assertEquals(2, store.getAlertCount());
+
+        var alerts = store.getRecentAlerts(10);
+        assertEquals("Process temperature exceeded the critical threshold; Torque spike",
+                alerts.get(1).getReason()); // older CRITICAL (newest-first: WARNING then CRITICAL)
+        // newest first: WARNING (3000), then CRITICAL (2000)
+        assertEquals(AlertRecord.Severity.WARNING, alerts.get(0).getSeverity());
+        assertEquals(AlertRecord.Severity.CRITICAL, alerts.get(1).getSeverity());
+        assertEquals("detection-alert", alerts.get(0).getDetectorName());
+        Files.deleteIfExists(csv);
+    }
 }
+

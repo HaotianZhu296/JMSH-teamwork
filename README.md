@@ -18,23 +18,26 @@ A real-time thermal anomaly detection system for industrial machines. The system
 **Figure 1: End-to-End Pipeline**
 
 ```
-┌──────────────┐     MQTT      ┌──────────────┐     MQTT      ┌──────────────┐
-│   Simulator  │──telemetry──▶│   Mosquitto   │──telemetry──▶│  Detection   │
-│   (Part A)   │   sensors/   │    Broker     │   sensors/   │   Service    │
-│              │  +/telemetry │  (auth+ACL)   │  +/telemetry │   (Part C)   │
-└──────────────┘              └──────┬────────┘              └──────┬───────┘
-                                     │                              │
-                                     │  MQTT alerts/{machineId}     │
-                                     │◀─────────────────────────────┘
-                                     │
-                              ┌──────▼────────┐              ┌──────────────┐
-                              │   Dashboard   │              │  Event Store │
-                              │  (Node-RED)   │              │   (Part D)   │
-                              │  charts+alerts│              │   SQLite     │
-                              └───────────────┘              └──────────────┘
+┌─────────────┐  sensors/+/telemetry  ┌──────────────┐  sensors/+/telemetry  ┌──────────────┐
+│  Simulator  │──────────────────────▶│  Mosquitto   │──────────────────────▶│  Detection   │
+│  (Part A)   │                       │    Broker    │◀──────────────────────│   Service    │
+└─────────────┘                       │  (auth+ACL)  │  alerts/{machineId}   │   (Part C)   │
+                                      │              │                       └──────────────┘
+                                      │              │  sensors/+/telemetry  ┌──────────────┐
+                                      │              │──────────────────────▶│   Forecast   │
+                                      │              │◀──────────────────────│   Service    │
+                                      └───┬──────┬───┘ forecasts/{machineId} │   (Part B)   │
+                                          │      │                           └──────────────┘
+                  telemetry, alerts,      │      │      telemetry, alerts
+                  forecasts               ▼      ▼
+                               ┌──────────────┐ ┌──────────────┐
+                               │  Dashboard   │ │ Event Store  │
+                               │  (Node-RED)  │ │   (Part D)   │
+                               │charts+alerts │ │    SQLite    │
+                               └──────────────┘ └──────────────┘
 ```
 
-Sensor readings flow left-to-right through the MQTT broker. The detection service evaluates each reading against rule-based thresholds and a predictive model, then publishes alerts back to the broker. The dashboard subscribes to both telemetry and alert topics for live visualization. The event store persists readings, scores, and alerts for offline analysis.
+Sensor readings flow left-to-right through the MQTT broker. The detection service evaluates each reading against rule-based thresholds and a predictive model, then publishes alerts back to the broker. The forecast service (Part B, `training/`) keeps a rolling 61-reading history per machine and publishes 1/5/10/30/60 s temperature forecasts to `forecasts/{machineId}`. The dashboard subscribes to telemetry, alert and forecast topics for live visualization. The event store (`EventStoreMain ingest`) subscribes as `eventstore` and persists readings, scores and alerts in SQLite for offline analysis. All six run as services in `docker-compose.yml`.
 
 ## Performance and Detection Targets
 
@@ -62,42 +65,38 @@ JMSH-teamwork/
   training/            ML model training & evaluation (Part B)
   data/                Electric Motor Temperature dataset (download separately)
   src/                 Event store, security, dashboard data provider (Part D)
-  docker-compose.yml   Full-stack orchestration
+  docs/                Part D threat model and testing notes
+  .github/workflows/   CI (root Maven build + JaCoCo report)
+  docker-compose.yml   Full-stack orchestration (docker-compose.tls.yml adds TLS)
 ```
 
 ## Setup and Run
 
-**Prerequisites:** Java 17+, Maven (wrapper included), Docker
+**Prerequisites**
+
+- **JDK 17 or newer** (CI builds with Temurin 17)
+- **Maven 3.9+** for `simulator/`. The root project and `detection-alert/` include the Maven wrapper (`./mvnw`), which downloads Maven on first use.
+- **Docker** with Compose v2 (`docker compose`) for the full stack
+- **Mosquitto tools** for `mosquitto_passwd` (macOS: `brew install mosquitto`; Ubuntu/Debian: `sudo apt install mosquitto`)
+- **OpenSSL**, only for the optional TLS listener
+
+Run every command from the repository root unless a `cd` is shown. The scripts use paths relative to the root (for example `config/pwfile`).
 
 ```bash
-# Clone
+# 1. Clone
 git clone https://github.com/HaotianZhu296/JMSH-teamwork.git
 cd JMSH-teamwork
 
-# Generate MQTT broker passwords (requires mosquitto_passwd)
+# 2. Create the broker password file config/pwfile (git-ignored, needs mosquitto_passwd).
+#    docker-compose.yml mounts this file, so create it before `docker compose up`.
 ./config/generate-passwords.sh
 
-# Download the Electric Motor Temperature dataset from Kaggle
-# Place measures_v2.csv in data/
+# 3. Download the Electric Motor Temperature dataset from Kaggle
+#    and put measures_v2.csv in data/ (data/*.csv is git-ignored)
+mkdir -p data
 
-# Start all services (broker, dashboard, detection, simulator)
+# 4. Start all services (broker, dashboard, simulator, detection, forecast, event store)
 docker compose up -d --build
-
-# Or run the simulator locally instead of in Docker:
-cd simulator
-mvn clean compile
-MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
-  mvn -q exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator"
-
-# Run event store CLI (import/query readings, scores, alerts)
-cd ..
-./mvnw -q exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.store.EventStoreMain" \
-  -Dexec.args="summary events.db"
-
-# Run all tests
-./mvnw clean test              # root module (Part D event store, security)
-cd simulator && mvn clean test && cd ..   # simulator (Part A)
-cd detection-alert && ./mvnw clean test && cd ..  # detection-alert (Part C, needs MQTT broker running)
 
 # Stop all services
 docker compose down
@@ -105,36 +104,231 @@ docker compose down
 
 The broker requires authentication. Run `generate-passwords.sh` before `docker compose up`.
 
+**Compose services**
+
+| Service | Container | Image / build | MQTT user | Notes |
+|---|---|---|---|---|
+| `mosquitto` | `mhd-mosquitto` | `eclipse-mosquitto:2.1.4-alpine` | – | Publishes 1883 |
+| `nodered` | `mhd-dashboard` | `./dashboard` | `dashboard` | Dashboard on http://localhost:1880/ui |
+| `simulator` | `mhd-simulator` | `./simulator` | `simulator` | Replays profile 57 at 1 Hz, then exits (`restart: "no"`) |
+| `detection-alert` | `detection-alert` | `./detection-alert` | `detector` | Publishes `alerts/{machineId}` |
+| `forecast` | `mhd-forecast` | `./training` (`training/Dockerfile`) | `forecaster` | `MotorForecastMqttMain` with `training/integration/forecast-docker.properties` (broker `tcp://mosquitto:1883`, models `results/rolling_full_v1`). Publishes `forecasts/{machineId}` |
+| `event-store` | `mhd-event-store` | `.` (root `Dockerfile`) | `eventstore` | `EventStoreMain ingest /data/events.db tcp://mosquitto:1883 eventstore`; SQLite on the `event-store-data` volume |
+
+The forecast service logs in as **`forecaster`** / `forecast_pass_2024` (set with `FORECAST_MQTT_USERNAME` / `FORECAST_MQTT_PASSWORD` in compose). That is the account in `config/acl.conf` and `generate-passwords.sh`. The examples in `training/README_ROLLING.md` use a user named `forecast`, which has no ACL entry in this repo: with it the broker silently drops the subscription and the forecast publishes. The legacy anomaly bundle (`legacy.models.directory`) is not in the repo, so `anomalyScore` / `statisticalAnomaly` are always `null` in forecasts.
+
+The forecast model needs readings exactly 1 s apart (±250 ms, `timestamp.tolerance.ms`), and the simulator stamps messages with wall-clock time. A faster `sim.interval` therefore resets the forecast history on every message and forecasts stay `WARMING_UP`. Alerts and stored rows still work at any interval.
+
+Check what the event store has written:
+
+```bash
+docker exec mhd-event-store java -jar app.jar summary /data/events.db
+docker exec mhd-event-store java -jar app.jar recent-alerts 5 /data/events.db
+```
+
+### Docker / Colima (no Docker Desktop)
+
+On macOS without Docker Desktop, use Colima. The compose broker image is `eclipse-mosquitto:2.1.4-alpine` so password hashes from Homebrew Mosquitto 2.1 (`$7$1000$…`) work; an `eclipse-mosquitto:2.0` broker cannot decode those hashes (generate inside the 2.0 image if you pin to 2.0 — see `config/generate-passwords.sh`).
+
+**One-time install**
+
+```bash
+brew install colima docker docker-compose
+# Let the Docker CLI find the compose plugin (Apple Silicon Homebrew path):
+# put "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"] in ~/.docker/config.json
+colima start --cpus 2 --memory 4 --vm-type vz
+```
+
+**Every run** — clone and work under your home directory (Colima/Lima does not mount `/tmp`; bind-mounting compose files from `/tmp/...` fails with “not a directory”). Put `data/measures_v2.csv` in place, then:
+
+```bash
+colima start
+./config/generate-passwords.sh
+docker compose up --build
+# Dashboard: http://localhost:1880/ui
+# If host 1880 is already taken: cp docker-compose.override.yml.example docker-compose.override.yml
+# (git-ignored; maps 18800:1880, dashboard at http://localhost:18800/ui)
+docker compose down
+colima stop
+```
+
+**Run parts locally (without Docker)**
+
+```bash
+# Simulator (needs a broker on localhost:1883 and data/measures_v2.csv).
+# Run from the root and pass the config file: the default path config/simulator.properties does not exist.
+MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
+  mvn -q -f simulator/pom.xml compile exec:java \
+  -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator" \
+  -Dexec.args="simulator/src/main/resources/simulator.properties"
+
+# Event store CLI (Part D). `compile` is needed on a fresh clone, otherwise exec:java
+# cannot find the class. Default db path is events.db (git-ignored).
+./mvnw -q compile exec:java -Dexec.mainClass="edu.northeastern.cs5010.mhd.store.EventStoreMain" \
+  -Dexec.args="summary"
+```
+
+Other event store commands: `import-readings <csv> [machine_id] [db]`, `import-scores <csv> [db]`, `import-alerts <csv> [machine_id] [db]`, `recent-scores <machine_id> [limit] [db]`, `recent-alerts [limit] [db]`, `ingest <db> [brokerUrl] [user] [password]` (see [Live ingestion](#live-ingestion-mqtt--eventstore)). `summary` and `recent-alerts` work with no extra args (db defaults to `events.db`; alert limit defaults to 10).
+
+`import-readings` accepts AI4I Kelvin headers (`Air temperature [K]`, …), snake_case Kelvin (`air_temp_k`, …), or detection-alert °C export columns (`air_temperature` / `airTemperature`, `process_temperature` / `processTemperature`, `rotational_speed` / `rotationalSpeed`, `torque`, `tool_wear` / `toolWear`, optional `created_at` as epoch ms). °C values are converted to K (+273.15) at import. `import-alerts` accepts the classic Part D CSV or a detection-alert `evaluations` export (`alert_status`, `reasons` joined by `;;`, `created_at`); SAFE rows are skipped; missing `machine_id` defaults to `motor-01` (override with the optional argument).
+
+### Live ingestion (MQTT → EventStore)
+
+Part D can subscribe to the broker as the least-privilege `eventstore` user (read-only on `sensors/#`, `alerts/#`, `forecasts/#`) and write into SQLite. Forecasts are ignored. Telemetry temperatures arrive in °C and are stored as Kelvin. Alert payloads have no timestamp — the receive time (`System.currentTimeMillis()`) is used. Only WARNING/CRITICAL alerts become rows (`detector_name=detection-alert`); SAFE is ignored. `modelScore` is stored as an anomaly score with model name `detection-alert`. Duplicate telemetry redeliveries (same `machineId`+`profileId`+`sampleIndex`) are dropped in memory.
+
+```bash
+# 1. Password file (creates eventstore / evt_pass_2024 among others)
+./config/generate-passwords.sh
+
+# 2. Start a broker (native Mosquitto as in "Testing the broker without Docker",
+#    or: docker compose up -d mosquitto)
+
+# 3. Live ingest into events.db (runs until Ctrl+C)
+mvn -q compile exec:java \
+  -Dexec.mainClass=edu.northeastern.cs5010.mhd.store.EventStoreMain \
+  -Dexec.args="ingest events.db"
+
+# Optional args: ingest <db> [brokerUrl] [username] [password]
+# Defaults: tcp://localhost:1883, user eventstore,
+# password from MQTT_PASSWORD (fallback evt_pass_2024 for local dev only).
+
+# TLS example (trust the project CA; build a PKCS12 truststore from config/certs/ca.crt):
+# keytool -importcert -alias mhd-ca -file config/certs/ca.crt \
+#   -keystore config/certs/truststore.p12 -storetype PKCS12 -storepass changeit -noprompt
+mvn -q compile exec:java \
+  -Djavax.net.ssl.trustStore=config/certs/truststore.p12 \
+  -Djavax.net.ssl.trustStorePassword=changeit \
+  -Dexec.mainClass=edu.northeastern.cs5010.mhd.store.EventStoreMain \
+  -Dexec.args="ingest events.db ssl://localhost:8883 eventstore"
+```
+
+In Docker Compose the `event-store` service runs this same command (see [Compose services](#setup-and-run)). Limitations: one SQLite connection (callbacks are synchronized); in-memory dedup only (no schema change). Verified live 2026-11-28 (~17:00 PT, Mosquitto 2.1.2 native): plain 1883 stored 1500 readings / 270 alerts matching detection-alert; TLS 8883 stored a CRITICAL alert (TLSv1.3); malformed payloads skipped; ACL dropped a `simulator`→`alerts/` publish. On Ctrl+C / SIGTERM the shutdown hook waits up to 3 s for the MQTT client and the store to close; the disconnect uses short timeouts, so a broker that is already down cannot stall shutdown (DEFECT-8 in `docs/part-d-qa-test-cases.md`).
+
+### Dashboard (Node-RED)
+
+The live UI at http://localhost:1880/ui routes MQTT by **topic** (not by guessing payload fields):
+
+- `sensors/+/telemetry` → process-temp gauge and sensor-trend chart
+- `forecasts/+` → forecast lines only (never Alert History, anomaly-score points, or toasts)
+- `alerts/#` → Alert History + anomaly-score chart; toasts only for `WARNING` / `CRITICAL` (not `SAFE`)
+
+Broker username/password live only in `dashboard/flows_cred.json` (node id `mhd-broker-cfg`). `settings.js` sets `credentialSecret: false` so that plaintext file is accepted. The broker client id is left empty so Node-RED auto-generates one (avoids clashing with a fixed `dashboard` id). Topic-routing checks: `node dashboard/test-routing.js`.
+
+### Dashboard demo data
+
+The dashboard shows only real MQTT data by default. `dashboard/flows.json` still contains two demo-data generators, "Sim telemetry 2Hz" and "Sim alert 5s", but they are disabled (`"d": true`). To turn them back on for a demo without the broker:
+
+- In the Node-RED editor (http://localhost:1880): double-click each node, switch the **Enabled** toggle on (bottom left of the edit dialog), click **Done**, then **Deploy**. Note: `docker-compose.yml` mounts `flows.json` read-only, so Node-RED cannot save this change to the file (Deploy may report a save error, and the change is lost on restart). Use the next option for a lasting change.
+- Or remove the `"d": true` line from both nodes in `dashboard/flows.json` and restart the dashboard container.
+
+When enabled, the generators send random `motor-01`/`motor-02` data that is mixed with real broker data in the same view.
+
+### Enabling TLS
+
+The default `docker compose up` runs plain MQTT on 1883 and needs no certificates. To add the TLS listener on 8883:
+
+```bash
+# 1. Generate a self-signed CA + server cert into config/certs/ (git-ignored)
+#    SAN covers localhost, mosquitto and 127.0.0.1; FORCE=1 regenerates
+./config/generate-certs.sh
+
+# 2. Start with the TLS override (uses config/mosquitto-tls.conf)
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+# 3. Test a TLS connection from the host (same username/password and ACLs as 1883)
+mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 \
+  -u dashboard -P <dashboard-password> -t '#' -v
+```
+
+- 8883 uses TLS 1.2+, server-side certificates only (`require_certificate false`); clients still log in with username/password.
+- 1883 stays open (with auth and ACLs) as the internal/dev fallback, so the simulator and detection-alert services keep using `tcp://mosquitto:1883` on the docker network without code changes.
+- Never commit anything in `config/certs/` (keys are ignored via `.gitignore`).
+
+#### Testing the broker without Docker
+
+With a native Mosquitto (e.g. `brew install mosquitto`), run the TLS config from a temp folder. `sed` rewrites the container paths to that folder:
+
+```bash
+./config/generate-passwords.sh && ./config/generate-certs.sh
+T=$(mktemp -d); mkdir "$T/data"
+cp config/acl.conf config/pwfile "$T/" && cp -r config/certs "$T/certs"
+chmod 600 "$T/acl.conf" "$T/pwfile"   # avoids Mosquitto 2.1 permission warnings
+sed -e "s#/mosquitto/config#$T#" -e "s#/mosquitto/certs#$T/certs#" -e "s#/mosquitto/data#$T/data#" \
+  config/mosquitto-tls.conf > "$T/mosquitto.conf"
+mosquitto -c "$T/mosquitto.conf"      # Ctrl+C to stop; on Homebrew: /opt/homebrew/sbin/mosquitto
+```
+
+In a second terminal (passwords are the dev defaults from `generate-passwords.sh`):
+
+```bash
+# Anonymous client -> "Connection Refused: not authorised"
+mosquitto_sub -h localhost -p 1883 -t '#' -C 1
+# ACL: simulator may not publish alerts -> the dashboard subscriber times out with nothing
+mosquitto_sub -h localhost -u dashboard -P <dashboard-pw> -t 'alerts/#' -C 1 -W 5 &
+mosquitto_pub -h localhost -u simulator -P <simulator-pw> -t alerts/m1 -m test
+# TLS with the project CA -> the message is received
+mosquitto_sub --cafile config/certs/ca.crt -h localhost -p 8883 -u dashboard -P <dashboard-pw> -t 'alerts/#' -C 1 -W 5 &
+mosquitto_pub --cafile config/certs/ca.crt -h localhost -p 8883 -u detector -P <detector-pw> -t alerts/m1 -m test
+# Certificate check -> "Verify return code: 0 (ok)"
+openssl s_client -connect localhost:8883 -CAfile config/certs/ca.crt </dev/null
+```
+
+Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; it is already commented in `config/mosquitto-tls.conf`. The compose image (`eclipse-mosquitto:2.1.4-alpine`) matches host Homebrew 2.1 password hashes.
+
 ## Progress So Far
 
 | Functional Requirement (from Phase 1) | Status | Notes |
 |---|---|---|
 | FR-1: Sensor simulator publishes dataset records as JSON over MQTT | Done | |
-| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS planned for Phase 3 |
+| FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS available on 8883 via `docker-compose.tls.yml` (see [Enabling TLS](#enabling-tls)); threat model and NIST control mapping in [docs/part-d-threat-model.md](docs/part-d-threat-model.md) |
 | FR-3: Detection service subscribes and validates messages | Done | |
 | FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Done | |
 | FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Deterministic placeholder model |
 | FR-6: Alert manager with severity and dedup | Done | |
-| FR-7: Event store persists readings, scores, alerts | Done | |
+| FR-7: Event store persists readings, scores, alerts | Done | CSV import + live MQTT ingest (`EventStoreMain ingest`) |
 | FR-8: Live dashboard with alert history (core) | Done | Node-RED with chart, gauge, alert feed; moved from stretch to core |
 | FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | MetricsCollector added with concrete targets; full evaluation pending |
 | FR-10: Config-driven thresholds and alert settings | Done | |
 
-**Working end to end:** Simulator → MQTT broker → detection service → alert publishing → dashboard.
+**Working end to end (Docker Compose):** Simulator → MQTT broker → detection service → alerts, and → forecast service → forecasts; dashboard and event store consume both.
 
-## Testing So Far
+## Testing
+
+![CI](https://github.com/HaotianZhu296/JMSH-teamwork/actions/workflows/ci.yml/badge.svg)
+
+```bash
+# Root module (Part D): compile, run all tests, write the JaCoCo report
+./mvnw clean verify            # or: mvn clean verify
+# Coverage report: open target/site/jacoco/index.html in a browser (also jacoco.xml / jacoco.csv)
+
+# Simulator (Part A)
+mvn -f simulator/pom.xml clean test
+
+# Detection-alert (Part C). Create data/ first: its SQLite database lives in
+# detection-alert/data/ and the context-load test fails if the folder is missing.
+mkdir -p detection-alert/data
+cd detection-alert && ./mvnw clean test && cd ..
+
+# Training / forecast (Part B)
+cd training && ./scripts/mvn.sh clean test && cd ..
+```
+
+**Continuous integration:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `mvn -B clean verify` for the root module on every push and pull request (Ubuntu, Temurin JDK 17) and uploads `target/site/jacoco` as the `jacoco-report` artifact. The simulator, training and detection-alert builds are not in CI yet; each part can add its own job.
+
+**Current results:**
 
 - **Framework:** JUnit 5 with JaCoCo coverage
-- **Root module (Part D):** 34 tests — EventStore, CsvImporter, BrokerAclValidator, DashboardDataProvider
+- **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (593/629), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
 - **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
-- **Total: 62 tests, all passing**
+- **Training / forecast (Part B):** 26 tests — ForecastPipeline, FullTrainingWindows, PublishedModels, ForecastDiagnostics (`cd training && ./scripts/mvn.sh test`)
+- **Total: 187 tests, all passing** (133 + 24 + 4 + 26)
 
 ## Next Steps (Phase 3)
 
 - Build offline evaluation runner with confusion matrix reporting against performance targets
-- Add TLS encryption to the MQTT broker (auth and ACLs already in place)
-- Complete NIST SP 800-82 threat model and control mapping
+- Move internal services from 1883 to the TLS listener (8883). No code changes are needed: in a test, the simulator, detection-alert and the forecast service connected to `ssl://localhost:8883` when the JVM trusted our CA (a PKCS12 truststore built with `keytool` from `config/certs/ca.crt`, passed via `-Djavax.net.ssl.trustStore`/`-Djavax.net.ssl.trustStorePassword` or `JAVA_TOOL_OPTIONS`) and the broker URL was set to `ssl://host:8883` (simulator `mqtt.broker`, detection-alert `MQTT_BROKER_URL`). Still missing is the deployment config: creating and mounting the truststore and setting the JVM options in the Dockerfiles/compose
+- NIST SP 800-82 threat model and control mapping: first version done, see [docs/part-d-threat-model.md](docs/part-d-threat-model.md); next, close the gaps it lists (plaintext 1883, committed default passwords, no dashboard auth)
 - Run two optimization rounds with before/after metrics
 - Validate detection latency (≤ 2 s) and end-to-end latency (≤ 5 s) under load
 
