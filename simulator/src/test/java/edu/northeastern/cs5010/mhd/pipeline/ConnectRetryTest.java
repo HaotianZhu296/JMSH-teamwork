@@ -3,6 +3,9 @@ package edu.northeastern.cs5010.mhd.pipeline;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.junit.jupiter.api.Test;
 
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -90,5 +93,48 @@ class ConnectRetryTest {
         assertTrue(ConnectRetry.isRetryable(new MqttException(MqttException.REASON_CODE_CLIENT_TIMEOUT)));
         assertTrue(ConnectRetry.isRetryable(new MqttException(MqttException.REASON_CODE_BROKER_UNAVAILABLE)));
         assertFalse(ConnectRetry.isRetryable(new MqttException(MqttException.REASON_CODE_NOT_AUTHORIZED)));
+    }
+
+    @Test
+    void aTlsProblemIsNotRetried() {
+        // Paho reports a failed TLS handshake as a client exception that wraps the SSL error.
+        MqttException handshake = new MqttException(new SSLHandshakeException("PKIX path building failed"));
+        MqttException hostname = new MqttException(
+                new SSLPeerUnverifiedException("Certificate for <172.18.0.2> doesn't match any of the subject alternative names"));
+        for (MqttException e : new MqttException[]{handshake, hostname}) {
+            int[] calls = {0};
+            assertThrows(MqttException.class, () -> ConnectRetry.connect(() -> {
+                calls[0]++;
+                throw e;
+            }, 60_000, ms -> {
+                throw new AssertionError("must not wait for a certificate problem");
+            }));
+            assertEquals(1, calls[0]);
+            assertFalse(ConnectRetry.isRetryable(e));
+        }
+    }
+
+    @Test
+    void aRefusedConnectionStillCountsAsBrokerNotUp() {
+        MqttException refused = new MqttException(MqttException.REASON_CODE_SERVER_CONNECT_ERROR,
+                new ConnectException("Connection refused"));
+        assertTrue(ConnectRetry.isRetryable(refused));
+    }
+
+    @Test
+    void describeShowsTheRootCauseInsteadOfAGenericName() {
+        MqttException handshake = new MqttException(
+                new SSLHandshakeException("PKIX path building failed: unable to find valid certification path"));
+        assertTrue(ConnectRetry.describe(handshake).contains("PKIX path building failed"));
+        assertEquals("Unable to connect to server",
+                ConnectRetry.describe(new MqttException(MqttException.REASON_CODE_SERVER_CONNECT_ERROR)));
+    }
+
+    @Test
+    void isTlsDetectsSslErrorsAnywhereInTheCauseChain() {
+        MqttException deep = new MqttException(new RuntimeException("wrapped",
+                new SSLHandshakeException("handshake_failure")));
+        assertTrue(ConnectRetry.isTlsProblem(deep));
+        assertFalse(ConnectRetry.isTlsProblem(new MqttException(MqttException.REASON_CODE_SERVER_CONNECT_ERROR)));
     }
 }

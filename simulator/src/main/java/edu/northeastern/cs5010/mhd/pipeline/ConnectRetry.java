@@ -2,6 +2,8 @@ package edu.northeastern.cs5010.mhd.pipeline;
 
 import org.eclipse.paho.client.mqttv3.MqttException;
 
+import javax.net.ssl.SSLException;
+
 import java.util.logging.Logger;
 
 /**
@@ -10,7 +12,9 @@ import java.util.logging.Logger;
  * a connection has worked once, so a broker that is not up yet needs this.
  *
  * <p>Only problems that can go away are retried (broker not reachable, timeout). A refusal that a
- * retry cannot fix (wrong user or password, not authorised, bad client id) is thrown at once.
+ * retry cannot fix is thrown at once: wrong user or password, not authorised, bad client id, and a
+ * TLS problem (certificate not trusted, host name not in the certificate). A TLS error means the
+ * broker is up and answering, so waiting does not help.
  */
 public final class ConnectRetry {
 
@@ -51,7 +55,7 @@ public final class ConnectRetry {
                     throw e;
                 }
                 long pause = Math.min(backoff, maxWaitMs - waited);
-                LOG.warning("broker not reachable (" + e.getMessage() + "), attempt " + attempt
+                LOG.warning("broker not reachable (" + describe(e) + "), attempt " + attempt
                         + ", retrying in " + pause + " ms");
                 sleeper.sleep(pause);
                 waited += pause;
@@ -63,6 +67,9 @@ public final class ConnectRetry {
 
     /** False for refusals that waiting cannot fix. */
     static boolean isRetryable(MqttException e) {
+        if (isTlsProblem(e)) {
+            return false;
+        }
         switch (e.getReasonCode()) {
             case MqttException.REASON_CODE_INVALID_PROTOCOL_VERSION:
             case MqttException.REASON_CODE_INVALID_CLIENT_ID:
@@ -72,5 +79,29 @@ public final class ConnectRetry {
             default:
                 return true;
         }
+    }
+
+    /** True if an SSL/TLS error (handshake, untrusted certificate, wrong host name) is anywhere in the cause chain. */
+    static boolean isTlsProblem(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SSLException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A readable reason: the message of the innermost cause that has one. Paho wraps many errors in an
+     * {@code MqttException} whose own message is only its class name.
+     */
+    static String describe(Throwable e) {
+        String best = e.getMessage();
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
+            if (t.getMessage() != null && !t.getMessage().isBlank()) {
+                best = t.getMessage();
+            }
+        }
+        return best == null || best.isBlank() ? e.getClass().getSimpleName() : best;
     }
 }

@@ -270,8 +270,14 @@ public final class SensorSimulator {
             replay(readings, settings);
             return 0;
         } catch (MqttException e) {
-            LOG.severe("MQTT error: " + e.getMessage() + " (reason code " + e.getReasonCode() + ")"
-                    + (ConnectRetry.isRetryable(e) ? "" : ". Check MQTT_USERNAME and MQTT_PASSWORD."));
+            if (ConnectRetry.isTlsProblem(e)) {
+                LOG.severe("TLS error: " + ConnectRetry.describe(e) + ". Check that the broker's CA certificate "
+                        + "is in the trust store (-Djavax.net.ssl.trustStore and -Djavax.net.ssl.trustStorePassword) "
+                        + "and that the host name in mqtt.broker is one of the names in the certificate.");
+            } else {
+                LOG.severe("MQTT error: " + ConnectRetry.describe(e) + " (reason code " + e.getReasonCode() + ")"
+                        + (ConnectRetry.isRetryable(e) ? "" : ". Check MQTT_USERNAME and MQTT_PASSWORD."));
+            }
             return 1;
         } catch (IOException | IllegalArgumentException e) {
             LOG.severe(e.getMessage());
