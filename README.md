@@ -117,7 +117,7 @@ The broker requires authentication. Run `generate-passwords.sh` before `docker c
 
 The forecast service logs in as **`forecaster`** / `forecast_pass_2024` (set with `FORECAST_MQTT_USERNAME` / `FORECAST_MQTT_PASSWORD` in compose). Native configuration and examples use the same account as `config/acl.conf` and `generate-passwords.sh`. The Docker build downloads and verifies the trained Isolation Forest/RF bundle from [GitHub Release motor-anomaly-v1](https://github.com/HaotianZhu296/JMSH-teamwork/releases/tag/motor-anomaly-v1). For native execution, run `./scripts/download-anomaly-model.sh` from `training/` first. Both MQTT configurations require this bundle at startup so missing models do not silently leave anomaly fields null. See [forecast setup](training/README_ROLLING.md) for an explicit forecast-only option.
 
-The forecast model needs measurement timestamps 1 s apart (±250 ms, `timestamp.tolerance.ms`), independently of packet arrival times. The current simulator stamps messages with wall-clock time, so keep `sim.interval=1000`; faster playback resets forecast history. The [forecast time contract](training/README_ROLLING.md#measurement-time-versus-arrival-time) specifies dataset-derived timestamps for accelerated playback. The training module's replay tool already follows this contract; the simulator still needs to adopt it.
+The forecast model needs measurement timestamps 1 s apart (±250 ms, `timestamp.tolerance.ms`), independently of packet arrival times (see the [forecast time contract](training/README_ROLLING.md#measurement-time-versus-arrival-time)). The simulator follows this contract: it puts the dataset's own clock in `timestampMs` (exactly 1000 ms per message with the default stride, at any `sim.interval`) and the real publish time in `publishedAtMs`, so forecasts also work with a faster `sim.interval` (checked at `sim.interval=100`: the history reaches 61 readings and the status becomes `READY`). With `sim.timestamp_mode=wallclock` the old behaviour returns: below about 750 ms between messages the forecast history is reset on every message and forecasts stay `WARMING_UP`. Alerts and stored rows work at any interval.
 
 Check what the event store has written:
 
@@ -156,11 +156,12 @@ colima stop
 
 ```bash
 # Simulator (needs a broker on localhost:1883 and data/measures_v2.csv).
-# Run from the root and pass the config file: the default path config/simulator.properties does not exist.
+# Without a file argument it uses the settings packaged in the program (simulator.properties); to use
+# your own file add -Dexec.args="path/to/your.properties". If the broker is not up yet it keeps
+# retrying the first connection for up to 60 s. Details: simulator/README.md
 MQTT_USERNAME=simulator MQTT_PASSWORD=sim_pass_2024 \
   mvn -q -f simulator/pom.xml compile exec:java \
-  -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator" \
-  -Dexec.args="simulator/src/main/resources/simulator.properties"
+  -Dexec.mainClass="edu.northeastern.cs5010.mhd.pipeline.SensorSimulator"
 
 # Event store CLI (Part D). `compile` is needed on a fresh clone, otherwise exec:java
 # cannot find the class. Default db path is events.db (git-ignored).
@@ -319,10 +320,10 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 
 - **Framework:** JUnit 5 with JaCoCo coverage
 - **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (593/629), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
-- **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
+- **Simulator (Part A):** 55 tests (1 skipped) — MotorDataReader, OverheatScenario, ScenarioRecorder, SensorSimulator, TelemetryCsv, TelemetryJson, ConnectRetry, TimestampMode, settings and paths, shared split file
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
 - **Training / forecast (Part B):** 33 cases — 32 native/artifact tests plus an opt-in external MQTT test. With `-Dmotor.anomaly.integration=true`, 32 run and the external MQTT case is skipped. Without either opt-in property, 31 run. The separate [Forecast runtime CI](.github/workflows/forecast.yml) builds and starts the real Docker image, verifies 128 MQTT responses, and checks Dashboard topic routing; it excludes only the macOS-native GRU test on Linux.
-- The other module counts above are from the preceding full-stack QA run; the latest forecast-only changes were verified separately.
+- **Total: 225 tests, 0 failures, 3 skipped** (133 + 55 + 4 + 33)
 
 ## Next Steps (Phase 3)
 
