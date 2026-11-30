@@ -102,6 +102,6 @@ Covers the CSV reader, both message formats, the scenario, the retry behaviour a
 
 ## Known limits
 
-- TLS to port 8883 works with a trust store (see below) and was checked against the project's broker; client certificates are not supported (the broker does not ask for them). Broker ACLs were checked only through the Docker setup.
+- TLS to port 8883 works with a trust store (see [Connecting over TLS](#connecting-over-tls)) and was checked against the project's broker; client certificates are not supported (the broker does not ask for them). Broker ACLs were checked only through the Docker setup.
 - One machine at a time. Several machines in parallel is not implemented.
 - `toolWear` is always 0 because the dataset has no such column.
