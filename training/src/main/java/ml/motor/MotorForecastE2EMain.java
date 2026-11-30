@@ -12,7 +12,9 @@ import java.util.concurrent.*;
 public final class MotorForecastE2EMain {
     static void require(boolean value,String message){if(!value)throw new IllegalStateException(message);}
     public static void main(String[] args)throws Exception {
-        if(args.length!=3)throw new IllegalArgumentException("Usage: data.csv broker results-dir");
+        if(args.length<3||args.length>4)throw new IllegalArgumentException("Usage: data.csv broker results-dir [send-interval-ms, default 1000]");
+        long intervalMs=args.length==4?Long.parseLong(args[3]):1000;
+        if(intervalMs<0)throw new IllegalArgumentException("send-interval-ms must be nonnegative");
         Path out=Path.of(args[2]);Files.createDirectories(out);
         var split=new ProfileSplitter().split(new MotorDataReader().loadData(args[0],2),42);var profile=split.validation().get(79);
         BlockingQueue<JsonObject> queue=new LinkedBlockingQueue<>();List<String> trace=new ArrayList<>();List<Double> latency=new ArrayList<>();
@@ -33,9 +35,11 @@ public final class MotorForecastE2EMain {
                         if(i<60)require(f.get("temperatureC").isJsonNull(),"Warmup must be null");else require(Double.isFinite(f.get("temperatureC").getAsDouble()),"Finite model output");
                     }
                     require(!r.get("anomalyScore").isJsonNull(),"Real Isolation Forest available");
+                    require(Double.isFinite(r.get("anomalyScore").getAsDouble()),"Finite anomaly score");
+                    require(!r.get("statisticalAnomaly").isJsonNull(),"Anomaly decision available");
                     if(i>=60)latency.add(r.get("inferenceLatencyMs").getAsDouble());
                 }
-                long remain=1000-(System.nanoTime()-tick)/1000000;if(remain>0)Thread.sleep(remain);
+                long remain=intervalMs-(System.nanoTime()-tick)/1000000;if(remain>0)Thread.sleep(remain);
             }
             var bad=MotorForecastReplayMain.telemetry("e2e-a",profile.get(65),start+65000);bad.remove("coolantC");
             require(exchange(publisher,queue,bad,trace).get("forecastStatus").getAsString().equals("INVALID_INPUT"),"Invalid input clear");
@@ -49,7 +53,7 @@ public final class MotorForecastE2EMain {
             publisher.disconnect();subscriber.disconnect();
         }
         Files.write(out.resolve("mqtt_trace.jsonl"),trace);Collections.sort(latency);
-        Files.writeString(out.resolve("acceptance.txt"),"PASS: 65 seconds at 1 Hz, two machines, warmup, five real model outputs, rolling targets, Isolation Forest, invalid/gap/profile resets, 40/85/105 C thresholds.\nmessages="+trace.size()+"\nready_latency_median_ms="+latency.get(latency.size()/2)+"\nready_latency_max_ms="+latency.get(latency.size()-1)+"\n");
+        Files.writeString(out.resolve("acceptance.txt"),"PASS: 65 measurement steps at 1 Hz, send interval="+intervalMs+" ms, two machines, warmup, five real model outputs, rolling targets, Isolation Forest, invalid/gap/profile resets, 40/85/105 C thresholds.\nmessages="+trace.size()+"\nready_latency_median_ms="+latency.get(latency.size()/2)+"\nready_latency_max_ms="+latency.get(latency.size()-1)+"\n");
         System.out.println(Files.readString(out.resolve("acceptance.txt")));
     }
     static JsonObject exchange(MqttClient client,BlockingQueue<JsonObject> queue,JsonObject payload,List<String> trace)throws Exception {

@@ -115,9 +115,9 @@ The broker requires authentication. Run `generate-passwords.sh` before `docker c
 | `forecast` | `mhd-forecast` | `./training` (`training/Dockerfile`) | `forecaster` | `MotorForecastMqttMain` with `training/integration/forecast-docker.properties` (broker `tcp://mosquitto:1883`, models `results/rolling_full_v1`). Publishes `forecasts/{machineId}` |
 | `event-store` | `mhd-event-store` | `.` (root `Dockerfile`) | `eventstore` | `EventStoreMain ingest /data/events.db tcp://mosquitto:1883 eventstore`; SQLite on the `event-store-data` volume |
 
-The forecast service logs in as **`forecaster`** / `forecast_pass_2024` (set with `FORECAST_MQTT_USERNAME` / `FORECAST_MQTT_PASSWORD` in compose). That is the account in `config/acl.conf` and `generate-passwords.sh`. The examples in `training/README_ROLLING.md` use a user named `forecast`, which has no ACL entry in this repo: with it the broker silently drops the subscription and the forecast publishes. The legacy anomaly bundle (`legacy.models.directory`) is not in the repo, so `anomalyScore` / `statisticalAnomaly` are always `null` in forecasts.
+The forecast service logs in as **`forecaster`** / `forecast_pass_2024` (set with `FORECAST_MQTT_USERNAME` / `FORECAST_MQTT_PASSWORD` in compose). Native configuration and examples use the same account as `config/acl.conf` and `generate-passwords.sh`. The Docker build downloads and verifies the trained Isolation Forest/RF bundle from [GitHub Release motor-anomaly-v1](https://github.com/HaotianZhu296/JMSH-teamwork/releases/tag/motor-anomaly-v1). For native execution, run `./scripts/download-anomaly-model.sh` from `training/` first. Both MQTT configurations require this bundle at startup so missing models do not silently leave anomaly fields null. See [forecast setup](training/README_ROLLING.md) for an explicit forecast-only option.
 
-The forecast model needs readings exactly 1 s apart (±250 ms, `timestamp.tolerance.ms`), and the simulator stamps messages with wall-clock time. A faster `sim.interval` therefore resets the forecast history on every message and forecasts stay `WARMING_UP`. Alerts and stored rows still work at any interval.
+The forecast model needs measurement timestamps 1 s apart (±250 ms, `timestamp.tolerance.ms`), independently of packet arrival times. The current simulator stamps messages with wall-clock time, so keep `sim.interval=1000`; faster playback resets forecast history. The [forecast time contract](training/README_ROLLING.md#measurement-time-versus-arrival-time) specifies dataset-derived timestamps for accelerated playback. The training module's replay tool already follows this contract; the simulator still needs to adopt it.
 
 Check what the event store has written:
 
@@ -321,8 +321,8 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 - **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (593/629), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
 - **Simulator (Part A):** 24 tests (1 skipped) — MotorDataReader, OverheatScenario, SensorSimulator, TelemetryCsv, TelemetryJson
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
-- **Training / forecast (Part B):** 26 tests — ForecastPipeline, FullTrainingWindows, PublishedModels, ForecastDiagnostics (`cd training && ./scripts/mvn.sh test`)
-- **Total: 187 tests, all passing** (133 + 24 + 4 + 26)
+- **Training / forecast (Part B):** 32 tests — ForecastPipeline, FullTrainingWindows, PublishedModels, ForecastDiagnostics, ForecastDeployment. All 32 pass with the installed anomaly bundle and `-Dmotor.anomaly.integration=true`; the normal command executes 31 and skips the one artifact-dependent test.
+- The other module counts above are from the preceding full-stack QA run; the latest forecast-only changes were verified separately.
 
 ## Next Steps (Phase 3)
 

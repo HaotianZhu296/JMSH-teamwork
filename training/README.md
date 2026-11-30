@@ -70,6 +70,15 @@ Smile loads the model using Java serialization. Use this repository's verified m
 
 The tests cover causal windows, Profile isolation, input validity, normalization, model reloads, rolling history, report preservation and the published model fixture. The current native GRU test dependencies target macOS Apple Silicon, matching the training environment. GRU execution on another platform requires matching DJL native dependencies.
 
+For the MQTT service's Isolation Forest output, install the separate trained anomaly bundle and include its artifact-dependent test:
+
+```bash
+./scripts/download-anomaly-model.sh
+./scripts/mvn.sh -Dmotor.anomaly.integration=true test
+```
+
+This runs 32 tests, including real anomaly-model loading and accelerated replay with measurement timestamps. Without the property, the anomaly artifact test is skipped (31 executed). [MQTT setup](README_ROLLING.md) uses the broker's `forecaster` account and documents the shared timestamp contract. The Docker build installs the anomaly bundle automatically; it is not needed for `MotorPredictMain`.
+
 The dataset, original sampled-window manifests and unselected candidate model binaries are separate training inputs. To recreate the baseline before expanded training:
 
 ```bash

@@ -1,4 +1,4 @@
-# Forecast service image: runs ml.motor.MotorForecastMqttMain with the published GBDT models.
+# Forecast service image: runs MotorForecastMqttMain with GBDT and Isolation Forest.
 # Build context: ./training (see docker-compose.yml). MQTT credentials come from
 # FORECAST_MQTT_USERNAME / FORECAST_MQTT_PASSWORD.
 
@@ -9,8 +9,16 @@ WORKDIR /src
 
 COPY pom.xml .
 COPY src ./src
+COPY scripts/download-anomaly-model.sh ./scripts/download-anomaly-model.sh
+COPY integration/anomaly-model.sha256 ./integration/anomaly-model.sha256
 
-# Only the GBDT models are used at runtime, so the native-library jars for other
+# Pin and verify the large legacy artifact outside Git. The runtime needs its
+# Isolation Forest and threshold; the old RF is retained for loader compatibility.
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && bash ./scripts/download-anomaly-model.sh /src/models
+
+# The deployed GBDT and Isolation Forest use Java inference, so native-library jars for other
 # platforms (PyTorch for macOS, OpenBLAS/JavaCPP for x86/macOS/Windows) are left out.
 RUN mvn -B -q -DskipTests package dependency:copy-dependencies \
       -DincludeScope=runtime \
@@ -24,6 +32,7 @@ WORKDIR /app
 
 COPY --from=build /src/target/classes ./classes
 COPY --from=build /src/target/lib ./lib
+COPY --from=build /src/models ./models
 COPY results/rolling_full_v1 ./results/rolling_full_v1
 COPY integration/forecast-docker.properties ./forecast.properties
 
