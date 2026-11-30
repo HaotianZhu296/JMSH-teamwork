@@ -58,7 +58,7 @@ services:
     container_name: mhd-forecast
     environment:
       # acl.conf / generate-passwords.sh name this account "forecaster"
-      # (training/README_ROLLING.md examples use "forecast", which has no ACL entry).
+      # Keep the same account in training/README_ROLLING.md and native configuration.
       FORECAST_MQTT_USERNAME: forecaster
       FORECAST_MQTT_PASSWORD: forecast_pass_2024
     depends_on:
