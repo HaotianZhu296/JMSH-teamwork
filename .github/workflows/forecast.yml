@@ -1,0 +1,107 @@
+name: Forecast runtime
+
+on:
+  push:
+    paths:
+      - 'training/**'
+      - 'config/acl.conf'
+      - 'config/mosquitto.conf'
+      - 'docker-compose.yml'
+      - '.github/workflows/forecast.yml'
+  pull_request:
+    paths:
+      - 'training/**'
+      - 'config/acl.conf'
+      - 'config/mosquitto.conf'
+      - 'docker-compose.yml'
+      - '.github/workflows/forecast.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forecast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  forecast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Test accounts match the repository's existing Compose configuration.
+      FORECAST_MQTT_PASSWORD: forecast_pass_2024
+      SIM_MQTT_USERNAME: simulator
+      SIM_MQTT_PASSWORD: sim_pass_2024
+      DASH_MQTT_USERNAME: dashboard
+      DASH_MQTT_PASSWORD: dash_pass_2024
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: training/pom.xml
+
+      - name: Install verified anomaly models
+        run: bash training/scripts/download-anomaly-model.sh
+
+      - name: Test published models and forecast logic
+        working-directory: training
+        # The one GRU-native training test requires the configured macOS ARM backend.
+        # All other logic and real GBDT/Isolation Forest artifact tests run on Linux.
+        run: mvn -B '-Dtest=*,!ForecastPipelineTest#nativeModelCloseReloadConsistent' -Dmotor.anomaly.integration=true verify
+
+      - name: Create isolated broker test accounts
+        run: |
+          docker run --rm --user root -v "$PWD/config:/config" \
+            -e FORECAST_MQTT_PASSWORD -e SIM_MQTT_PASSWORD -e DASH_MQTT_PASSWORD \
+            eclipse-mosquitto:2.1.4-alpine sh -eu -c '
+              mosquitto_passwd -c -b /config/pwfile forecaster "$FORECAST_MQTT_PASSWORD"
+              mosquitto_passwd -b /config/pwfile simulator "$SIM_MQTT_PASSWORD"
+              mosquitto_passwd -b /config/pwfile dashboard "$DASH_MQTT_PASSWORD"
+              chmod 600 /config/pwfile /config/acl.conf
+              chown 1883:1883 /config/pwfile /config/acl.conf
+            '
+
+      - name: Build and start the real forecast image
+        run: |
+          docker compose build forecast
+          docker compose up -d mosquitto forecast
+          for attempt in $(seq 1 60); do
+            if docker compose logs --no-color forecast | grep -q 'Forecast MQTT service ready'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs --no-color mosquitto forecast
+          exit 1
+
+      - name: Verify authenticated MQTT inference against the saved fixture
+        working-directory: training
+        run: mvn -B -Dtest=ForecastMqttIntegrationTest -Dmotor.mqtt.integration=true test
+
+      - name: Check Dashboard topic routing
+        run: node dashboard/test-routing.js
+
+      - name: Collect service logs
+        if: always()
+        run: |
+          mkdir -p training/target
+          docker compose logs --no-color mosquitto forecast > training/target/forecast-compose.log 2>&1 || true
+          docker compose ps -a >> training/target/forecast-compose.log 2>&1 || true
+
+      - name: Stop test services
+        if: always()
+        run: docker compose down --volumes
+
+      - name: Upload verification results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forecast-verification
+          path: |
+            training/target/surefire-reports/
+            training/target/mqtt-integration-trace.jsonl
+            training/target/forecast-compose.log
