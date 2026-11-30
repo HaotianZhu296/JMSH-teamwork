@@ -52,7 +52,7 @@ Sensor readings flow left-to-right through the MQTT broker. The detection servic
 | End-to-end latency | ≤ 5 s | From simulator publish to dashboard display |
 | False positive rate | ≤ 10% | Acceptable operational noise floor |
 
-These targets are configured in `detection-alert/src/main/resources/application.yaml` under `performance-targets` and enforced by `MetricsCollector`. Offline evaluation with confusion matrix reporting (FR-9) will validate these against the held-out test split.
+These are aspirational targets only; the application does not currently collect or enforce them. Offline evaluation with confusion matrix reporting (FR-9) is still needed to assess them against a held-out test split.
 
 ## Repository Structure
 
@@ -287,7 +287,7 @@ Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; it is alrea
 | FR-6: Alert manager with severity and dedup | Done | |
 | FR-7: Event store persists readings, scores, alerts | Done | CSV import + live MQTT ingest (`EventStoreMain ingest`) |
 | FR-8: Live dashboard with alert history (core) | Done | Node-RED with chart, gauge, alert feed; moved from stretch to core |
-| FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | MetricsCollector added with concrete targets; full evaluation pending |
+| FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | Classifier held-out threshold report is available in `detection-alert/src/main/resources/anomaly/threshold-report.csv`; broader evaluation remains pending |
 | FR-10: Config-driven thresholds and alert settings | Done | |
 
 **Working end to end (Docker Compose):** Simulator → MQTT broker → detection service → alerts, and → forecast service → forecasts; dashboard and event store consume both.
@@ -339,7 +339,7 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 | Juntao Li | Dataset survey and selection; Java-based ML development (Isolation Forest, Random Forest, GBDT, GRU); temperature forecasting and early-warning detection; feature engineering, model training, optimization, evaluation (MAE/RMSE, Precision/Recall); model serialization, loss visualization, and real-time inference integration |
 | Mitchell Jindra | Detection-Alert Service; Mosquitto broker setup; Docker Compose configuration |
 | Shuo Yang | NIST SP 800-82 Rev. 3 review; security requirements analysis; Part A sensor simulator (Java, 1 Hz MQTT replay), message format, train/validation/test split, Docker integration testing |
-| Haotian Zhu | Anomaly detection library survey; project scaffolding (Maven, .gitignore, README); integrated all four parts into unified pipeline; bug fixes across MQTT auth, Spring Integration, dashboard, model calibration; directory restructuring (simulator/, detection-alert/, dashboard/, training/); added architecture diagram, performance targets, and MetricsCollector |
+| Haotian Zhu | Anomaly detection library survey; project scaffolding (Maven, .gitignore, README); integrated all four parts into unified pipeline; bug fixes across MQTT auth, Spring Integration, dashboard, model calibration; directory restructuring (simulator/, detection-alert/, dashboard/, training/); added architecture diagram and documented performance goals |
 
 ## Contributing
 
