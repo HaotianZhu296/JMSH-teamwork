@@ -70,6 +70,20 @@ JMSH-teamwork/
   docker-compose.yml   Full-stack orchestration (docker-compose.tls.yml adds TLS)
 ```
 
+## Quickstart
+
+From a fresh clone, one command prepares credentials and data, starts the stack, and checks that the dashboard is up:
+
+```bash
+git clone https://github.com/HaotianZhu296/JMSH-teamwork.git
+cd JMSH-teamwork
+./scripts/setup.sh
+# Dashboard: http://localhost:1880/ui  (or http://localhost:18800/ui if 1880 is taken)
+docker compose down
+```
+
+`./scripts/setup.sh --check` verifies tools only; `--no-up` prepares config/data without starting Compose. For manual steps, see [Setup and Run](#setup-and-run).
+
 ## Setup and Run
 
 **Prerequisites**
@@ -86,6 +100,9 @@ Run every command from the repository root unless a `cd` is shown. The scripts u
 # 1. Clone
 git clone https://github.com/HaotianZhu296/JMSH-teamwork.git
 cd JMSH-teamwork
+
+# Or one-click: ./scripts/setup.sh  (prereqs, passwords, dataset, compose up + health check)
+# Flags: --check (prereqs only), --no-up (prepare only). See Quickstart above.
 
 # 2. Create the broker password file config/pwfile (git-ignored, needs mosquitto_passwd).
 #    docker-compose.yml mounts this file, so create it before `docker compose up`.
@@ -340,7 +357,7 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 | Juntao Li | Dataset survey and selection; Java-based ML development (Isolation Forest, Random Forest, GBDT, GRU); temperature forecasting and early-warning detection; feature engineering, model training, optimization, evaluation (MAE/RMSE, Precision/Recall); model serialization, loss visualization, and real-time inference integration |
 | Mitchell Jindra | Detection-Alert Service; Mosquitto broker setup; Docker Compose configuration |
 | Shuo Yang | NIST SP 800-82 Rev. 3 review; security requirements analysis; Part A sensor simulator (Java, 1 Hz MQTT replay), message format, train/validation/test split, Docker integration testing |
-| Haotian Zhu | Anomaly detection library survey; project scaffolding (Maven, .gitignore, README); integrated all four parts into unified pipeline; bug fixes across MQTT auth, Spring Integration, dashboard, model calibration; directory restructuring (simulator/, detection-alert/, dashboard/, training/); added architecture diagram, performance targets, and MetricsCollector |
+| Haotian Zhu | Anomaly detection library survey; project scaffolding (Maven, .gitignore, README); integrated all four parts into unified pipeline; bug fixes across MQTT auth, Spring Integration, dashboard, model calibration; directory restructuring (simulator/, detection-alert/, dashboard/, training/); added architecture diagram, performance targets, and MetricsCollector; Part D: MQTT broker security (password auth, per-client ACLs per NIST SP 800-82, optional TLS listener, threat model); event store (SQLite EventStore, MQTT→EventStore live ingest, detection-alert CSV import, bounded shutdown fix DEFECT-8); dashboard (Node-RED topic-based routing, auth); tests/coverage + CI + Phase 4 QA docs; Docker Compose full stack (forecast + event-store services, Mosquitto 2.1); one-click setup script + Quickstart (PRs #4, #5, #6, #7, and this PR) |
 
 ## Contributing
 
