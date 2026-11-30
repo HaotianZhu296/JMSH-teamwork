@@ -41,8 +41,6 @@ Sensor readings flow left-to-right through the MQTT broker. The detection servic
 
 ## Performance and Detection Targets
 
-<!-- TODO: temporarily added, not fully tested — targets pending offline evaluation -->
-
 | Metric | Target | Notes |
 |---|---|---|
 | Precision | ≥ 0.85 | Minimize false alarms for maintenance technicians |
@@ -52,7 +50,7 @@ Sensor readings flow left-to-right through the MQTT broker. The detection servic
 | End-to-end latency | ≤ 5 s | From simulator publish to dashboard display |
 | False positive rate | ≤ 10% | Acceptable operational noise floor |
 
-These targets are configured in `detection-alert/src/main/resources/application.yaml` under `performance-targets` and enforced by `MetricsCollector`. Offline evaluation with confusion matrix reporting (FR-9) will validate these against the held-out test split.
+These targets are configured in `detection-alert/src/main/resources/application.yaml` under `performance-targets` and bound to `PerformanceTargets` / `MetricsCollector`. They are not yet enforced: `MetricsCollector.record` is unused in the live path, and no offline harness has reported confusion-matrix results against the held-out test split (FR-9).
 
 ## Repository Structure
 
@@ -300,12 +298,12 @@ Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; it is alrea
 | FR-1: Sensor simulator publishes dataset records as JSON over MQTT | Done | |
 | FR-2: Broker authenticates clients with topic ACLs | Done | Password auth and per-topic ACLs enforced; TLS available on 8883 via `docker-compose.tls.yml` (see [Enabling TLS](#enabling-tls)); threat model and NIST control mapping in [docs/part-d-threat-model.md](docs/part-d-threat-model.md) |
 | FR-3: Detection service subscribes and validates messages | Done | |
-| FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Done | |
-| FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Deterministic placeholder model |
-| FR-6: Alert manager with severity and dedup | Done | |
+| FR-4: Rule-based checks (absolute limit, rate of rise, persistence) | Partial | Absolute thresholds only in `detection-alert/.../DetectionService.evaluateThresholds`; no rate-of-rise or persistence rules |
+| FR-5: ML anomaly score (Isolation Forest / EWMA) | Partial | Detection-alert still uses deterministic placeholder (`DetectionService.calculateModelScore`); real Isolation Forest scores on forecast path (`training/.../RollingForecastService`, motor-anomaly-v1 bundle). No EWMA in repo |
+| FR-6: Alert manager with severity and dedup | Partial | Severity SAFE/WARNING/CRITICAL and MQTT publish of non-SAFE (`MqttConfig`); no alert dedup/cooldown in detection-alert |
 | FR-7: Event store persists readings, scores, alerts | Done | CSV import + live MQTT ingest (`EventStoreMain ingest`) |
 | FR-8: Live dashboard with alert history (core) | Done | Node-RED with chart, gauge, alert feed; moved from stretch to core |
-| FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | MetricsCollector added with concrete targets; full evaluation pending |
+| FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | `MetricsCollector` + `performance-targets` exist but `record` is unwired; forecast MAE/RMSE via `ForecastEvaluation`; legacy early-warning P/R/F1 in `training/.../legacy/EarlyWarningEvaluator`. No end-to-end offline confusion-matrix run of detection alerts vs held-out labels against README targets |
 | FR-10: Config-driven thresholds and alert settings | Done | |
 
 **Working end to end (Docker Compose):** Simulator → MQTT broker → detection service → alerts, and → forecast service → forecasts; dashboard and event store consume both.
@@ -331,24 +329,24 @@ cd detection-alert && ./mvnw clean test && cd ..
 cd training && ./scripts/mvn.sh clean test && cd ..
 ```
 
-**Continuous integration:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `mvn -B clean verify` for the root module on every push and pull request (Ubuntu, Temurin JDK 17) and uploads `target/site/jacoco` as the `jacoco-report` artifact. The simulator, training and detection-alert builds are not in CI yet; each part can add its own job.
+**Continuous integration:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `mvn -B clean verify` for the root module on every push and pull request (Ubuntu, Temurin JDK 17) and uploads `target/site/jacoco` as the `jacoco-report` artifact. Simulator and detection-alert are not in that job; training/forecast has a separate [Forecast runtime CI](.github/workflows/forecast.yml).
 
 **Current results:**
 
 - **Framework:** JUnit 5 with JaCoCo coverage
-- **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (593/629), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
+- **Root module (Part D):** 133 tests, all passing — EventStore, CsvImporter, MqttEventIngestor, BrokerAclValidator, DashboardDataProvider, EventStoreMain, plus an end-to-end CSV → SQLite → dashboard JSON integration test. JaCoCo: 94.3% line (594/630), 84.1% branch (212/252); `MqttIngestClient` excluded (needs a live broker). See [docs/part-d-testing.md](docs/part-d-testing.md) for per-class numbers and defects found.
 - **Simulator (Part A):** 55 tests (1 skipped) — MotorDataReader, OverheatScenario, ScenarioRecorder, SensorSimulator, TelemetryCsv, TelemetryJson, ConnectRetry, TimestampMode, settings and paths, shared split file
 - **Detection-alert (Part C):** 4 tests — DetectionService threshold/model evaluation, Spring context load
 - **Training / forecast (Part B):** 33 cases — 32 native/artifact tests plus an opt-in external MQTT test. With `-Dmotor.anomaly.integration=true`, 32 run and the external MQTT case is skipped. Without either opt-in property, 31 run. The separate [Forecast runtime CI](.github/workflows/forecast.yml) builds and starts the real Docker image, verifies 128 MQTT responses, and checks Dashboard topic routing; it excludes only the macOS-native GRU test on Linux.
 - **Total: 225 tests, 0 failures, 3 skipped** (133 + 55 + 4 + 33)
 
-## Next Steps (Phase 3)
+## Current Status / Remaining Work
 
-- Build offline evaluation runner with confusion matrix reporting against performance targets
-- Move internal services from 1883 to the TLS listener (8883). No code changes are needed: in a test, the simulator, detection-alert and the forecast service connected to `ssl://localhost:8883` when the JVM trusted our CA (a PKCS12 truststore built with `keytool` from `config/certs/ca.crt`, passed via `-Djavax.net.ssl.trustStore`/`-Djavax.net.ssl.trustStorePassword` or `JAVA_TOOL_OPTIONS`) and the broker URL was set to `ssl://host:8883` (simulator `mqtt.broker`, detection-alert `MQTT_BROKER_URL`). Still missing is the deployment config: creating and mounting the truststore and setting the JVM options in the Dockerfiles/compose
-- NIST SP 800-82 threat model and control mapping: first version done, see [docs/part-d-threat-model.md](docs/part-d-threat-model.md); next, close the gaps it lists (plaintext 1883, committed default passwords, no dashboard auth)
-- Run two optimization rounds with before/after metrics
-- Validate detection latency (≤ 2 s) and end-to-end latency (≤ 5 s) under load
+- **Detection gaps (FR-4 / FR-5 / FR-6):** absolute thresholds + severity publish exist; still missing rate-of-rise/persistence rules, a real model in detection-alert (placeholder score remains), and alert dedup.
+- **Offline evaluation (FR-9):** wire or replace `MetricsCollector` and run a confusion-matrix evaluation of detection alerts against held-out labels / `performance-targets` (forecast MAE/RMSE and legacy early-warning helpers are not that harness).
+- **TLS deployment:** keep optional 8883 working for native clients; still need Compose/Dockerfile truststore mounts so Java services can use `ssl://mosquitto:8883` by default (they use plaintext 1883 today).
+- **Known security gaps** (see [docs/part-d-threat-model.md](docs/part-d-threat-model.md)): plaintext 1883 published, committed default passwords, no Node-RED HTTP auth.
+- **Latency:** ≤ 2 s detection / ≤ 5 s end-to-end targets are configured but not validated under load.
 
 ## Team Contributions
 
