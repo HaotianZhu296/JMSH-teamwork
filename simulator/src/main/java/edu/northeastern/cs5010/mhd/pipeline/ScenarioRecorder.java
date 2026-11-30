@@ -20,12 +20,13 @@ import java.util.Locale;
 public final class ScenarioRecorder {
 
     /** One observed reading. */
-    record Mark(int readingIndex, int profileId, int sampleIndex, long timestampMs, double temperatureC) {
+    record Mark(int readingIndex, int profileId, int sampleIndex, long timestampMs, long publishedAtMs,
+                double temperatureC) {
         String json() {
             return String.format(Locale.ROOT,
                     "{\"readingIndex\":%d,\"profileId\":%d,\"sampleIndex\":%d,"
-                            + "\"timestampMs\":%d,\"processTemperature\":%.4f}",
-                    readingIndex, profileId, sampleIndex, timestampMs, temperatureC);
+                            + "\"timestampMs\":%d,\"publishedAtMs\":%d,\"processTemperature\":%.4f}",
+                    readingIndex, profileId, sampleIndex, timestampMs, publishedAtMs, temperatureC);
         }
     }
 
@@ -53,14 +54,15 @@ public final class ScenarioRecorder {
      *
      * @param readingIndex position of the reading in the replay (0-based)
      * @param reading      the reading as published
-     * @param timestampMs  the publish timestamp put in the message
+     * @param timestampMs  the {@code timestampMs} put in the message (sample time)
+     * @param publishedAtMs the real time at which the message was published
      */
-    public void observe(int readingIndex, MotorReading reading, long timestampMs) {
+    public void observe(int readingIndex, MotorReading reading, long timestampMs, long publishedAtMs) {
         if (!scenario.isActive(readingIndex)) {
             return;
         }
         Mark mark = new Mark(readingIndex, reading.profileId(), reading.sampleIndex(),
-                timestampMs, reading.statorWindingC());
+                timestampMs, publishedAtMs, reading.statorWindingC());
         observed++;
         if (first == null) {
             first = mark;

@@ -53,11 +53,14 @@ class ScenarioRecorderTest {
         String json = recorder.toJson();
         assertEquals("2", field(json, "firstInjected", "readingIndex"));
         assertEquals("4", field(json, "firstInjected", "sampleIndex"));
-        assertEquals("1002", field(json, "firstInjected", "timestampMs"));
+        // Sample time follows the dataset clock (start 1000 + 2 readings x 1000 ms); the real publish time is the clock.
+        assertEquals("3000", field(json, "firstInjected", "timestampMs"));
+        assertEquals("1002", field(json, "firstInjected", "publishedAtMs"));
         assertEquals("6", field(json, "lastInjected", "readingIndex"));
         // 80 °C is reached at the 2nd injected reading, 95 °C at the 3rd.
         assertEquals("3", field(json, "firstAtOrAboveWarning", "readingIndex"));
-        assertEquals("1003", field(json, "firstAtOrAboveWarning", "timestampMs"));
+        assertEquals("4000", field(json, "firstAtOrAboveWarning", "timestampMs"));
+        assertEquals("1003", field(json, "firstAtOrAboveWarning", "publishedAtMs"));
         assertEquals("4", field(json, "firstAtOrAboveCritical", "readingIndex"));
         assertEquals("100.0000", field(json, "peak", "processTemperature"));
         assertTrue(json.contains("\"injectedReadings\": 5"));
