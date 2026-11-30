@@ -50,7 +50,22 @@ Sensor readings flow left-to-right through the MQTT broker. The detection servic
 | End-to-end latency | ≤ 5 s | From simulator publish to dashboard display |
 | False positive rate | ≤ 10% | Acceptable operational noise floor |
 
-These targets are configured in `detection-alert/src/main/resources/application.yaml` under `performance-targets` and bound to `PerformanceTargets` / `MetricsCollector`. They are not yet enforced: `MetricsCollector.record` is unused in the live path, and no offline harness has reported confusion-matrix results against the held-out test split (FR-9).
+These targets are project goals documented here. They are not configured in `application.yaml` and not enforced by any code in the live path (the earlier `performance-targets` config, `PerformanceTargets` and `MetricsCollector` were removed). Offline evidence so far: `detection-alert/src/main/resources/anomaly/threshold-report.csv` is a held-out threshold sweep (TP/FP/FN/TN, precision, recall, F1) for the AI4I failure-risk model; live detection and end-to-end latency were measured separately by sampling MQTT traffic (FR-9).
+
+## Alert Modes
+
+The dashboard's Process Temp card has a mode switch for the process-temperature warning threshold:
+
+| Mode | Threshold | Intent |
+|---|---|---|
+| Normal (default on every page load) | 80°C | Fewer false alarms |
+| Sensitive (high recall) | 75°C | Catch more real events |
+
+Reported validation-set figures: Normal 80°C gives precision 86.85 / recall 52.02; Sensitive 75°C gives precision 55.68 / recall 86.37.
+
+To switch, click **Normal 80°C** or **Sensitive 75°C** next to the LIVE badge on the Process Temp card. The gauge's warning tick and the caption follow the selected mode. In Sensitive mode, any reading above 75°C (up to 95°C) adds a dashboard-side WARNING to Alert History, once per temperature rise.
+
+The switch only changes what the dashboard displays. The backend threshold (`thresholds.processTemperature.warning: 80.0` in `detection-alert/src/main/resources/application.yaml`) and the alerts it publishes are unchanged, and dashboard-side alerts are not published to MQTT or stored in the event store.
 
 ## Repository Structure
 
@@ -303,7 +318,7 @@ Mosquitto 2.1+ also logs that `per_listener_settings` is deprecated; it is alrea
 | FR-6: Alert manager with severity and dedup | Partial | Severity SAFE/WARNING/CRITICAL and MQTT publish of non-SAFE (`MqttConfig`); no alert dedup/cooldown in detection-alert |
 | FR-7: Event store persists readings, scores, alerts | Done | CSV import + live MQTT ingest (`EventStoreMain ingest`) |
 | FR-8: Live dashboard with alert history (core) | Done | Node-RED with chart, gauge, alert feed; moved from stretch to core |
-| FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | `MetricsCollector` + `performance-targets` exist but `record` is unwired; forecast MAE/RMSE via `ForecastEvaluation`; legacy early-warning P/R/F1 in `training/.../legacy/EarlyWarningEvaluator`. No end-to-end offline confusion-matrix run of detection alerts vs held-out labels against README targets |
+| FR-9: Offline evaluation (confusion matrix, precision, recall, F1) | Partial | Held-out threshold sweep with TP/FP/FN/TN, precision, recall and F1 for the AI4I failure-risk model in `detection-alert/.../anomaly/threshold-report.csv` (`Ai4iFailureModelTrainingMain`); forecast MAE/RMSE via `ForecastEvaluation`; legacy early-warning P/R/F1 in `training/.../legacy/EarlyWarningEvaluator`. No automated end-to-end confusion-matrix run of live detection alerts against the README targets |
 | FR-10: Config-driven thresholds and alert settings | Done | |
 
 **Working end to end (Docker Compose):** Simulator → MQTT broker → detection service → alerts, and → forecast service → forecasts; dashboard and event store consume both.
@@ -343,7 +358,7 @@ cd training && ./scripts/mvn.sh clean test && cd ..
 ## Current Status / Remaining Work
 
 - **Detection gaps (FR-4 / FR-5 / FR-6):** absolute thresholds + severity publish exist; still missing rate-of-rise/persistence rules, a real model in detection-alert (placeholder score remains), and alert dedup.
-- **Offline evaluation (FR-9):** wire or replace `MetricsCollector` and run a confusion-matrix evaluation of detection alerts against held-out labels / `performance-targets` (forecast MAE/RMSE and legacy early-warning helpers are not that harness).
+- **Offline evaluation (FR-9):** run a confusion-matrix evaluation of live detection alerts against held-out labels and compare it with the README targets (the AI4I threshold sweep, forecast MAE/RMSE and legacy early-warning helpers are not that harness).
 - **TLS deployment:** keep optional 8883 working for native clients; still need Compose/Dockerfile truststore mounts so Java services can use `ssl://mosquitto:8883` by default (they use plaintext 1883 today).
 - **Known security gaps** (see [docs/part-d-threat-model.md](docs/part-d-threat-model.md)): plaintext 1883 published, committed default passwords, no Node-RED HTTP auth.
 - **Latency:** ≤ 2 s detection / ≤ 5 s end-to-end targets are configured but not validated under load.
