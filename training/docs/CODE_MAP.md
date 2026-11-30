@@ -1,6 +1,6 @@
 # Java Files and Responsibilities
 
-The motor module currently contains 42 production Java files, including 8 in `legacy`, and 5 test files. The tables below describe each class's role in the current implementation. The main source directory is `src/main/java/ml/motor/`.
+The motor module currently contains 42 production Java files, including 8 in `legacy`, and 6 test files. The tables below describe each class's role in the current implementation. The main source directory is `src/main/java/ml/motor/`.
 
 `MotorPredictMain.java` is the direct entry point for the published models. It reads a 61-reading JSONL history, loads the model bundle, and outputs forecasts for all five horizons. By default, it uses the small example included in the repository. From `training/`, run `./scripts/run-java.sh ml.motor.MotorPredictMain`.
 
@@ -94,6 +94,8 @@ The following files are in `src/main/java/ml/motor/legacy/`, all under the `ml.m
 | `scripts/download-anomaly-model.sh` | Installs the existing Isolation Forest/RF bundle from GitHub Release, checks pinned hashes and preserves different local models. |
 | `integration/anomaly-model.sha256` | SHA-256 manifest for the three files in the anomaly bundle. |
 | `src/test/java/ml/motor/ForecastDeploymentTest.java` | Covers broker credentials, missing-model behavior, accelerated measurement-time replay and, when enabled, actual anomaly-model hashes and finite inference outputs: 6 cases. |
+| `src/test/java/ml/motor/ForecastMqttIntegrationTest.java` | Opt-in test of a real external broker and forecast process. Uses the committed 61-reading fixture to verify 128 responses, actual predictions and anomaly fields, isolation, warmup and reset behavior without the full dataset. |
+| `../.github/workflows/forecast.yml` | Builds the forecast Docker image on Linux, starts the real broker and service, executes the external MQTT test, and retains logs and response traces as CI artifacts. |
 | `integration/forecast.properties` | Configures model directories, broker address, thresholds, machine cache capacity and timestamp tolerance. |
 | `integration/forecast-flow.json` | Node-RED Dashboard template for receiving MQTT forecasts. |
 | `integration/forecast-acl.conf` | Example MQTT topic permissions for the forecast service. |

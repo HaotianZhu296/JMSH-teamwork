@@ -51,7 +51,21 @@ After installation, verify the actual anomaly weights together with the regular 
 ./scripts/mvn.sh -Dmotor.anomaly.integration=true test
 ```
 
-The integration test verifies file hashes, loads Isolation Forest and all five GBDTs, and checks non-null anomaly fields for the included 61-reading fixture. Without the system property, that one artifact-dependent test is skipped.
+The integration test verifies file hashes, loads Isolation Forest and all five GBDTs, and checks non-null anomaly fields for the included 61-reading fixture. Without the system property, that one artifact-dependent test is skipped. The external MQTT test below is separately opt-in.
+
+### Verify a running service without the full dataset
+
+With Mosquitto and the forecast process running, set `SIM_MQTT_USERNAME` / `SIM_MQTT_PASSWORD` and `DASH_MQTT_USERNAME` / `DASH_MQTT_PASSWORD` for that broker, then run from `training/`:
+
+```bash
+./scripts/mvn.sh -B -Dtest=ForecastMqttIntegrationTest \
+  -Dmotor.mqtt.integration=true \
+  -Dmotor.mqtt.broker=tcp://127.0.0.1:1883 test
+```
+
+This test uses unique machine IDs and the committed Profile 79 fixture. It checks 128 actual responses for warmup, per-machine isolation, five predictions matching the saved expected values, non-null anomaly results, rolling target times and invalid/gap/Profile resets. It sends packets immediately while retaining the fixture's 1 Hz measurement timestamps. The final protocol-transition messages reuse measured values solely to test buffering, not accuracy. Responses are written to `target/mqtt-integration-trace.jsonl`, including partial traces if an assertion fails.
+
+The repository's `Forecast runtime` GitHub Actions workflow performs this check against the real Linux Docker image. It starts only Mosquitto and forecast, then checks Dashboard topic routing. It does not claim full simulator/detection/event-store or visible Dashboard acceptance.
 
 After the broker and forecast service are running, dataset-backed tools are available:
 
@@ -83,3 +97,9 @@ Verified on macOS Apple Silicon / Java 17, starting from main `5a9a0bf`. An isol
 For the 1000 ms run, the ten timed READY responses had median internal inference latency 2.183042 ms and maximum 11.968875 ms. The corresponding no-delay run measured 0.609916 / 1.241167 ms. These are small-run service measurements, excluding network and Dashboard rendering time, not throughput guarantees. At Profile 79 index 120, the received anomaly score was 0.6250029122696484 and `statisticalAnomaly=true`; this verifies delivery of the saved model's decision, not anomaly-detection accuracy.
 
 This verification covers the forecast MQTT path and Dashboard topic-routing test. Docker is unavailable on this test machine, so the changed image and full Compose stack were not rebuilt or started here; a Linux image build and visible Dashboard check remain team QA steps. The team's wall-clock simulator still needs the accelerated replay timestamp change described above. Temperature-model weights and validation metrics are unchanged.
+
+## Linux Docker verification on 30 November 2026
+
+The [Forecast runtime run for commit 602925a](https://github.com/HaotianZhu296/JMSH-teamwork/actions/runs/46483288897) passed on Ubuntu 24.04 / Java 17. It downloaded and verified the released anomaly bundle, passed 31 model/logic tests, built the real `training/Dockerfile`, started Mosquitto and forecast through the repository's Compose configuration, and passed the external MQTT test with 128 checked responses. All five predictions matched the committed fixture, and anomaly scores and decisions were available. Dashboard topic routing also passed. The one macOS-native GRU test was excluded on Linux and passed separately in the 32-test native suite.
+
+This closes the forecast image-build and Linux runtime verification gap recorded above. The workflow uploads service logs, JUnit reports and the MQTT response trace as `forecast-verification`. It does not start the simulator, detection-alert, event-store or Dashboard UI; those remain part of full-system QA. The same checks run automatically for relevant pushes to main.
