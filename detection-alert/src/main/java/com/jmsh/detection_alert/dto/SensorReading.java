@@ -9,4 +9,7 @@ public record SensorReading(
         double torque,
         double toolWear
 ) {
+    public SensorReading {
+        torque = Math.abs(torque);
+    }
 }

@@ -1,5 +1,6 @@
 package com.jmsh.detection_alert.service;
 
+import com.jmsh.detection_alert.anomaly.FailureRiskScorer;
 import com.jmsh.detection_alert.domain.AlertStatus;
 import com.jmsh.detection_alert.dto.EvaluationReturn;
 import com.jmsh.detection_alert.dto.SensorReading;
@@ -15,7 +16,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DetectionServiceTest {
@@ -23,11 +26,16 @@ class DetectionServiceTest {
     @Mock
     private EvaluationRepository evaluationRepository;
 
+    @Mock
+    private FailureRiskScorer failureRiskScorer;
+
     private DetectionService detectionService;
 
     @BeforeEach
     void setUp() {
-        detectionService = new DetectionService(evaluationRepository);
+        detectionService = new DetectionService(evaluationRepository, failureRiskScorer);
+        when(failureRiskScorer.warningThreshold()).thenReturn(0.5);
+        when(failureRiskScorer.probability(any())).thenReturn(0.1);
         ReflectionTestUtils.setField(detectionService, "warningAirTemperature", 75.0);
         ReflectionTestUtils.setField(detectionService, "criticalAirTemperature", 90.0);
         ReflectionTestUtils.setField(detectionService, "warningProcessTemperature", 80.0);
@@ -38,8 +46,6 @@ class DetectionServiceTest {
         ReflectionTestUtils.setField(detectionService, "criticalTorque", 1.0);
         ReflectionTestUtils.setField(detectionService, "warningToolWear", 50.0);
         ReflectionTestUtils.setField(detectionService, "criticalToolWear", 75.0);
-        ReflectionTestUtils.setField(detectionService, "warningScore", 0.65);
-        ReflectionTestUtils.setField(detectionService, "criticalScore", 0.85);
     }
 
     @Test
@@ -56,6 +62,7 @@ class DetectionServiceTest {
 
     @Test
     void processSensorReadingChecksAllFieldsAndCriticalOverridesWarnings() {
+        when(failureRiskScorer.probability(any())).thenReturn(0.6);
         EvaluationReturn result = detectionService.processSensorReading(
                 new SensorReading("machine-2", "mixed", 80.0, 96.0, 4500.0, 0.9, 80.0)
         );
@@ -68,18 +75,33 @@ class DetectionServiceTest {
         assertTrue(result.reasons().contains("Rotational speed exceeded the warning threshold"));
         assertTrue(result.reasons().contains("Torque exceeded the warning threshold"));
         assertTrue(result.reasons().contains("Tool wear exceeded the critical threshold"));
-        assertTrue(result.reasons().contains("Predictive model indicates a potential issue"));
+        assertTrue(result.reasons().contains("Trained model detected elevated failure likelihood"));
         verifySavedEvaluation(AlertStatus.CRITICAL);
     }
 
     @Test
-    void processSensorReadingAddsModelReasonWhenScoreReachesWarningThreshold() {
+    void processSensorReadingAddsModelReasonWhenProbabilityReachesThreshold() {
+        when(failureRiskScorer.probability(any())).thenReturn(0.5);
         EvaluationReturn result = detectionService.processSensorReading(
-                new SensorReading("machine-3", "model-risk", 25.0, 90.0, 4500.0, 0.7, 0.0)
+                new SensorReading("machine-3", "model-risk", 25.0, 70.0, 3000.0, 0.7, 0.0)
         );
 
-        assertEquals(AlertStatus.WARNING, result.ruleStatus());
+        assertEquals(AlertStatus.SAFE, result.ruleStatus());
         assertEquals(AlertStatus.WARNING, result.alertStatus());
+        assertEquals(0.5, result.modelScore());
+        assertTrue(result.reasons().contains("Trained model detected elevated failure likelihood"));
+    }
+
+    @Test
+    void modelScoreIsPersistedWithEvaluation() {
+        when(failureRiskScorer.probability(any())).thenReturn(0.42);
+        detectionService.processSensorReading(
+                new SensorReading("machine-4", "model-risk", 25.0, 40.0, 500.0, 0.3, 0.0)
+        );
+
+        ArgumentCaptor<Evaluation> captor = ArgumentCaptor.forClass(Evaluation.class);
+        verify(evaluationRepository).save(captor.capture());
+        assertEquals(0.42, captor.getValue().getModelScore(), 1e-10);
     }
 
     private void verifySavedEvaluation(AlertStatus expectedStatus) {
