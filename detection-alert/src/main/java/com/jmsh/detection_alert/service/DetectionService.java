@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -51,7 +52,9 @@ public class DetectionService {
         double modelScore = failureRiskScorer.probability(sensorReading);
         AlertStatus modelStatus = statusForScore(modelScore);
         if(modelStatus != AlertStatus.SAFE) {
-            thresholdEvaluation.reasons().add("Trained model detected elevated failure likelihood");
+            thresholdEvaluation.reasons().add(String.format(Locale.US,
+                    "Failure model score %.3f >= WARNING threshold %.3f",
+                    modelScore, failureRiskScorer.warningThreshold()));
         }
         AlertStatus alertStatus = highestSeverity(thresholdEvaluation.status(), modelStatus);
 
@@ -90,45 +93,61 @@ public class DetectionService {
 
         if (reading.airTemperature() >= criticalAirTemperature) {
             status = highestSeverity(status, AlertStatus.CRITICAL);
-            reasons.add("Air temperature exceeded the critical threshold");
+            reasons.add(thresholdReason(
+                    "Air temperature", reading.airTemperature(), criticalAirTemperature, "°C", AlertStatus.CRITICAL));
         } else if (reading.airTemperature() >= warningAirTemperature) {
             status = highestSeverity(status, AlertStatus.WARNING);
-            reasons.add("Air temperature exceeded the warning threshold");
+            reasons.add(thresholdReason(
+                    "Air temperature", reading.airTemperature(), warningAirTemperature, "°C", AlertStatus.WARNING));
         }
 
         if (reading.processTemperature() >= criticalProcessTemperature) {
             status = highestSeverity(status, AlertStatus.CRITICAL);
-            reasons.add("Process temperature exceeded the critical threshold");
+            reasons.add(thresholdReason(
+                    "Process temperature", reading.processTemperature(), criticalProcessTemperature, "°C", AlertStatus.CRITICAL));
         } else if (reading.processTemperature() >= warningProcessTemperature) {
             status = highestSeverity(status, AlertStatus.WARNING);
-            reasons.add("Process temperature exceeded the warning threshold");
+            reasons.add(thresholdReason(
+                    "Process temperature", reading.processTemperature(), warningProcessTemperature, "°C", AlertStatus.WARNING));
         }
 
         if (reading.rotationalSpeed() >= criticalRotationalSpeed) {
             status = highestSeverity(status, AlertStatus.CRITICAL);
-            reasons.add("Rotational speed exceeded the critical threshold");
+            reasons.add(thresholdReason(
+                    "Rotational speed", reading.rotationalSpeed(), criticalRotationalSpeed, "rpm", AlertStatus.CRITICAL));
         } else if (reading.rotationalSpeed() >= warningRotationalSpeed) {
             status = highestSeverity(status, AlertStatus.WARNING);
-            reasons.add("Rotational speed exceeded the warning threshold");
+            reasons.add(thresholdReason(
+                    "Rotational speed", reading.rotationalSpeed(), warningRotationalSpeed, "rpm", AlertStatus.WARNING));
         }
 
         if (reading.torque() >= criticalTorque) {
             status = highestSeverity(status, AlertStatus.CRITICAL);
-            reasons.add("Torque exceeded the critical threshold");
+            reasons.add(thresholdReason(
+                    "Torque", reading.torque(), criticalTorque, "Nm", AlertStatus.CRITICAL));
         } else if (reading.torque() >= warningTorque) {
             status = highestSeverity(status, AlertStatus.WARNING);
-            reasons.add("Torque exceeded the warning threshold");
+            reasons.add(thresholdReason(
+                    "Torque", reading.torque(), warningTorque, "Nm", AlertStatus.WARNING));
         }
 
         if (reading.toolWear() >= criticalToolWear) {
             status = highestSeverity(status, AlertStatus.CRITICAL);
-            reasons.add("Tool wear exceeded the critical threshold");
+            reasons.add(thresholdReason(
+                    "Tool wear", reading.toolWear(), criticalToolWear, "min", AlertStatus.CRITICAL));
         } else if (reading.toolWear() >= warningToolWear) {
             status = highestSeverity(status, AlertStatus.WARNING);
-            reasons.add("Tool wear exceeded the warning threshold");
+            reasons.add(thresholdReason(
+                    "Tool wear", reading.toolWear(), warningToolWear, "min", AlertStatus.WARNING));
         }
 
         return new ThresholdEvaluation(status, reasons);
+    }
+
+    private String thresholdReason(
+            String parameter, double reading, double threshold, String unit, AlertStatus severity) {
+        return String.format("%s %.2f %s >= %s threshold %.2f %s",
+                parameter, reading, unit, severity, threshold, unit);
     }
 
     private AlertStatus statusForScore(double score) {
