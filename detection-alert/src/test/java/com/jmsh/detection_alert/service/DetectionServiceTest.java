@@ -70,12 +70,12 @@ class DetectionServiceTest {
         assertEquals(AlertStatus.CRITICAL, result.ruleStatus());
         assertEquals(AlertStatus.CRITICAL, result.alertStatus());
         assertEquals(6, result.reasons().size());
-        assertTrue(result.reasons().contains("Air temperature exceeded the warning threshold"));
-        assertTrue(result.reasons().contains("Process temperature exceeded the critical threshold"));
-        assertTrue(result.reasons().contains("Rotational speed exceeded the warning threshold"));
-        assertTrue(result.reasons().contains("Torque exceeded the warning threshold"));
-        assertTrue(result.reasons().contains("Tool wear exceeded the critical threshold"));
-        assertTrue(result.reasons().contains("Trained model detected elevated failure likelihood"));
+        assertTrue(result.reasons().contains("Air temperature 80.00 °C >= WARNING threshold 75.00 °C"));
+        assertTrue(result.reasons().contains("Process temperature 96.00 °C >= CRITICAL threshold 95.00 °C"));
+        assertTrue(result.reasons().contains("Rotational speed 4500.00 rpm >= WARNING threshold 4000.00 rpm"));
+        assertTrue(result.reasons().contains("Torque 0.90 Nm >= WARNING threshold 0.80 Nm"));
+        assertTrue(result.reasons().contains("Tool wear 80.00 min >= CRITICAL threshold 75.00 min"));
+        assertTrue(result.reasons().contains("Failure model score 0.600 >= WARNING threshold 0.500"));
         verifySavedEvaluation(AlertStatus.CRITICAL);
     }
 
@@ -89,7 +89,7 @@ class DetectionServiceTest {
         assertEquals(AlertStatus.SAFE, result.ruleStatus());
         assertEquals(AlertStatus.WARNING, result.alertStatus());
         assertEquals(0.5, result.modelScore());
-        assertTrue(result.reasons().contains("Trained model detected elevated failure likelihood"));
+        assertTrue(result.reasons().contains("Failure model score 0.500 >= WARNING threshold 0.500"));
     }
 
     @Test

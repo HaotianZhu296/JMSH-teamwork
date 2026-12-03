@@ -89,25 +89,25 @@ public class MqttConfig {
 
         return IntegrationFlow.from(adapter)
                 .handle((payload, headers) -> {
-                    try {
-                        String jsonPayload = payload.toString();
-                        SensorReading reading = objectMapper.readValue(
-                                jsonPayload, SensorReading.class);
-                        EvaluationReturn result = detectionService.processSensorReading(reading);
-
-                        if (result.alertStatus() != AlertStatus.SAFE) {
-                            String alertJson = objectMapper.writeValueAsString(result);
-                            alerts.send(
-                                    MessageBuilder.withPayload(alertJson)
-                                            .setHeader(MqttHeaders.TOPIC,
-                                                    "alerts/" + result.machineId())
-                                            .build());
-                        }
-                    } catch (Exception e) {
-                        System.err.println("Failed to process MQTT message: " + e.getMessage());
-                    }
+                    handleInboundMessage(payload, alerts);
                     return null;
                 })
                 .get();
+    }
+
+    void handleInboundMessage(Object payload, MessageChannel alerts) {
+        try {
+            SensorReading reading = objectMapper.readValue(payload.toString(), SensorReading.class);
+            EvaluationReturn result = detectionService.processSensorReading(reading);
+
+            if (result.alertStatus() != AlertStatus.SAFE) {
+                String alertJson = objectMapper.writeValueAsString(result);
+                alerts.send(MessageBuilder.withPayload(alertJson)
+                        .setHeader(MqttHeaders.TOPIC, "alerts/" + result.machineId())
+                        .build());
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to process MQTT message: " + e.getMessage());
+        }
     }
 }

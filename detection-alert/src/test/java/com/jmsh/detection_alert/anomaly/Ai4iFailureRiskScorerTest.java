@@ -1,6 +1,5 @@
-package com.jmsh.detection_alert.service;
+package com.jmsh.detection_alert.anomaly;
 
-import com.jmsh.detection_alert.anomaly.Ai4iFailureRiskScorer;
 import com.jmsh.detection_alert.dto.SensorReading;
 import org.junit.jupiter.api.Test;
 

@@ -18,11 +18,11 @@ A real-time thermal anomaly detection system for industrial machines. The system
 **Figure 1: End-to-End Pipeline**
 
 ```
-┌─────────────┐  sensors/+/telemetry  ┌──────────────┐  sensors/+/telemetry  ┌──────────────┐
-│  Simulator  │──────────────────────▶│  Mosquitto   │──────────────────────▶│  Detection   │
-│  (Part A)   │                       │    Broker    │◀──────────────────────│   Service    │
-└─────────────┘                       │  (auth+ACL)  │  alerts/{machineId}   │   (Part C)   │
-                                      │              │                       └──────────────┘
+┌─────────────┐  sensors/+/telemetry  ┌──────────────┐  sensors/+/telemetry  ┌──────────────┐         ┌──────────────┐
+│  Simulator  │──────────────────────▶│  Mosquitto   │──────────────────────▶│  Detection   │         │  SQLite      │
+│  (Part A)   │                       │    Broker    │◀──────────────────────│   Service    │────────▶│  Evaluation  │
+└─────────────┘                       │  (auth+ACL)  │  alerts/{machineId}   │   (Part C)   │         │  History DB  │
+                                      │              │                       └──────────────┘         └──────────────┘
                                       │              │  sensors/+/telemetry  ┌──────────────┐
                                       │              │──────────────────────▶│   Forecast   │
                                       │              │◀──────────────────────│   Service    │
@@ -36,8 +36,6 @@ A real-time thermal anomaly detection system for industrial machines. The system
                                │charts+alerts │ │    SQLite    │
                                └──────────────┘ └──────────────┘
 ```
-
-Sensor readings flow left-to-right through the MQTT broker. The detection service evaluates each reading against rule-based thresholds and a predictive model, then publishes alerts back to the broker. The forecast service (Part B, `training/`) keeps a rolling 61-reading history per machine and publishes 1/5/10/30/60 s temperature forecasts to `forecasts/{machineId}`. The dashboard subscribes to telemetry, alert and forecast topics for live visualization. The event store (`EventStoreMain ingest`) subscribes as `eventstore` and persists readings, scores and alerts in SQLite for offline analysis. All six run as services in `docker-compose.yml`.
 
 ## Performance and Detection Targets
 
